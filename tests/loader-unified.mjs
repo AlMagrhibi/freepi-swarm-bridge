@@ -65,12 +65,12 @@ fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 // ---- fake pi runtime with model/thinking state ----
 function fakePi(sessionId, extra = {}) {
   const state = {
-    model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
+    model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
     thinking: "off",
     idle: true,
     registry: {
-      "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
-      "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null },
+      "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+      "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
     },
     ...extra,
   };
@@ -150,12 +150,13 @@ await t("U8 /task-done completes the cycle and releases the poller", (() => {
   return out.startsWith("result written") && res.success === true && res.task_id === "LIVE-1" && a2.poller.state.busy === false;
 })());
 
-// ---------------------------------------------------------------- reload without duplicate pollers
-await t("U9 reload: shutdown tears the poller down; reactivation starts exactly one", await (async () => {
+// ---------------------------------------------------------------- session replacement keeps timers alive (p0.3.4)
+await t("U9 session_shutdown does NOT stop process-scoped timers; a repeated session_start stays idempotent", await (async () => {
   const timersBefore = a2.poller ? 1 : 0;
   pi2.fireSessionShutdown();
-  const stopped = !a2.poller.state.running;
-  const pi2b = fakePi("sess-w2"); // same session id, fresh runtime (what /reload does)
+  const stillRunning = a2.poller.state.running === true; // timers survive session replacement
+  // a NEW activation object (fresh runtime, e.g. after a real process restart) starts exactly one poller
+  const pi2b = fakePi("sess-w2");
   const a2b = activate({ pi: pi2b.pi, configPath, cwd: config.members[1].work_dir, now: () => now() });
   pi2b.fireSessionStart();
   await new Promise((r) => setImmediate(r));
@@ -164,7 +165,7 @@ await t("U9 reload: shutdown tears the poller down; reactivation starts exactly 
   // the reloaded worker must NOT re-apply the same policy version (no churn)
   const noChurn = ack.model_sync_status !== "applied" || ack.policy_version >= 23;
   a2b.stopAll();
-  return timersBefore === 1 && stopped && running && noChurn;
+  return timersBefore === 1 && stillRunning && running && noChurn;
 })());
 await t("U10 reload preserved the session id and identity", (() => {
   const l = JSON.parse(fs.readFileSync(path.join(ctl("w2"), "bridge-loaded.json"), "utf8"));

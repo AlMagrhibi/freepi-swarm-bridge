@@ -1,6 +1,17 @@
 node_modules/
+package-lock.json.bak
 *.log
 tmp-*/
+tmp-*
 .env
+.env.*
 auth.json
 credentials.json
+*.pem
+*.key
+*.jsonl
+sessions/
+*.results.json
+*-results.json
+tsc-*.log
+.DS_Store

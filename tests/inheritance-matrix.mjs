@@ -36,9 +36,9 @@ const polV2 = (ver, model, thinking) => ({
 });
 
 const REG = {
-  "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
-  "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null },
-  "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null },
+  "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+  "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+  "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
 };
 
 function makeWorker(sessionId, modelId = "particle", thinking = "off") {

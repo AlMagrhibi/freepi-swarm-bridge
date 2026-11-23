@@ -1,0 +1,17 @@
+{
+  "name": "freepi-swarm-bridge",
+  "version": "0.1.0-rc.1",
+  "private": true,
+  "description": "⭐ POLARIS — hierarchical multi-agent team runtime extension for FreePi (T01): task files, extension bridge, model sync, provider readiness guard.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node tools/run-tests.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  },
+  "license": "MIT"
+}

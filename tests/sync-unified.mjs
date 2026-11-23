@@ -119,13 +119,13 @@ t("O8 no snapshot (nothing selected) publishes nothing", (() => {
 console.log("\n--- worker sync v2 (apply, verify, defer, refuse)");
 function makeCtx(over = {}) {
   const state = {
-    model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
+    model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
     thinking: "off",
     idle: true,
     registry: {
-      "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
-      "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null },
-      "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null },
+      "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+      "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+      "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
     },
     setModelCalls: 0, setThinkingCalls: 0,
     ...over,
@@ -171,7 +171,7 @@ t("W4 the same policy version is not re-applied when effective state VERIFIABLY 
 const aDrift = makeCtx();
 let stD = { lastAppliedVersion: 0, lastSeenVersion: 0, attempts: 0 };
 stD = (await syncPolicy(aDrift.ctx, polV2(11, "free-pi/deepseek-v4.1-flash", "high"), stD)).state;
-aDrift.state.model = { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null }; // operator drifts the model
+aDrift.state.model = { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"}; // operator drifts the model
 const rDrift = await syncPolicy(aDrift.ctx, polV2(11, "free-pi/deepseek-v4.1-flash", "high"), stD);
 t("W4b drifted effective state on an applied version is RE-APPLIED (reconcile, never silent synced)",
   rDrift.changed === true && rDrift.ack.model_sync_status === "applied" && rDrift.ack.overall_sync_status === "synced" &&

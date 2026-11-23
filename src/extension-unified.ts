@@ -25,7 +25,7 @@ import { readAnyPolicy, type AnyPolicy } from "./policy.ts";
 import { syncPolicy, type SyncAck, type SyncState, type WorkerSyncCtx, type WorkerModelView } from "./worker-sync-v2.ts";
 import type { ThinkingLevel } from "./policy.ts";
 
-export const UNIFIED_VERSION = "p0.3.2";
+export const UNIFIED_VERSION = "p0.3.6";
 
 export interface RuntimeDeps {
   pi: any;
@@ -63,7 +63,17 @@ const readJson = (f: string): any | undefined => {
 
 
 const asView = (m: any): WorkerModelView | undefined =>
-  m ? { provider: typeof m.provider === "string" ? m.provider : m.provider?.id, id: m.id, reasoning: m.reasoning, thinkingLevelMap: m.thinkingLevelMap } : undefined;
+  m
+    ? {
+        provider: typeof m.provider === "string" ? m.provider : m.provider?.id,
+        id: m.id,
+        reasoning: m.reasoning,
+        thinkingLevelMap: m.thinkingLevelMap,
+        // Kept so readiness can be judged locally: a model object without baseUrl
+        // is refused by FreePi before any request leaves the process.
+        baseUrl: typeof m.baseUrl === "string" ? m.baseUrl : undefined,
+      }
+    : undefined;
 
 /** Default capability probe: mirrors pi-ai's getSupportedThinkingLevels. */
 const defaultSupported = (m: WorkerModelView): ThinkingLevel[] => {
@@ -450,8 +460,22 @@ export function activate(deps: RuntimeDeps): Activation {
     }
   };
 
+  // Global takeover: FreePi can fire session_start on a NEW activation object while a previous
+  // activation's process-scoped timers are still alive (reload, session replacement). Exactly one
+  // live timer set per process is enforced by taking over (stopping) the previous one first.
+  const GLOBAL_TIMERS = "__swarmTeamLiveTimers";
+  const stopPreviousActivationTimers = () => {
+    const prev = (globalThis as Record<string, unknown>)[GLOBAL_TIMERS] as
+      | { stop: () => void; tag: object }
+      | undefined;
+    if (prev && prev.tag !== timersTag) {
+      try { prev.stop(); } catch { /* already gone */ }
+    }
+  };
+  const timersTag = {};
   const startPolling = () => {
     if (!bridge || !config) return { ok: false, reason: "no_bridge" };
+    stopPreviousActivationTimers();
     if (!poller) {
       poller = new InboxPoller({
         intervalMs: config.poll_ms,
@@ -460,7 +484,12 @@ export function activate(deps: RuntimeDeps): Activation {
         onEvent: (e) => pollerEvents.push(e),
       });
     }
-    return poller.start();
+    const r = poller.start();
+    (globalThis as Record<string, unknown>)[GLOBAL_TIMERS] = {
+      tag: timersTag,
+      stop: () => { try { poller?.stop(); } catch {} if (syncTimer) { (deps.clearIntervalFn ?? clearInterval)(syncTimer); syncTimer = undefined; } },
+    };
+    return r;
   };
 
   const startSyncTimer = () => {
@@ -526,9 +555,12 @@ export function activate(deps: RuntimeDeps): Activation {
 
   try {
     pi.on("session_shutdown", () => {
-      started = false;
+      // FreePi fires session_shutdown for session replacement and internal reloads too
+      // ("cancellation, reload, session replacement, and process exit can converge on the
+      // same path" — extensions.md). Our timers are PROCESS-scoped (they serve a fixed ctl
+      // dir, not a session object): they must survive session replacement and reload, and
+      // they die with the process itself. So shutdown must NOT stop them. p0.3.3 finding.
       lastCtx = undefined;
-      stopAll();
     });
   } catch {
     /* optional */

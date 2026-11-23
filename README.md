@@ -29,7 +29,7 @@ src/         كود الامتداد (TypeScript، يُحمَّل عبر jiti)
   worker-sync-v2.ts      مزامنة سياسة الموديل/التفكير + بوابة المهام
   poller.ts              poller واحد لكل جلسة (idempotent)
   roles.ts / protocol.ts / policy.ts / runtime-config.ts / security.ts
-tests/       247 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
+tests/       286 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
 schemas/     مخططات model-policy وmodel-sync
 docs/        التوثيق (المعمارية، البروتوكول، التشغيل)
 ```
@@ -37,11 +37,25 @@ docs/        التوثيق (المعمارية، البروتوكول، الت�
 ## الاختبارات
 
 ```bash
-for t in tests/*.mjs; do node "$t"; done
+npm ci
+npm run typecheck   # tsc --strict --noEmit
+npm test            # كل المجموعات Offline + تجميع العدّادات
 ```
 
-مجموعات: loader-unified (15) · sync-unified (37) · contract-runtime (20) · inheritance-matrix (12) ·
-loader-v030 (21) · test-v030 (41) · config-poller-security (33) · offline (47) · mp-harness (21).
+**286 اختبارًا PASS / 0 FAIL** · `tsc --strict` exit 0.
+
+| المجموعة | العدد | يغطي |
+|---|---|---|
+| provider-readiness | 31 | مطابقة `baseUrl` الحرفية لحارس FreePi (السلبيات Q1–Q12، R13–R15) |
+| provider-prepare-parity | 7 | تطابق المسبار مع `prepare()` بعد استبدال `auth.baseUrl` |
+| sync-unified | 37 | مزامنة السياسة، ACK، البوابة، backoff |
+| test-v030 | 41 | البروتوكول الهرمي، claims، merge |
+| config-poller-security | 33 | عزل ctl، poller singleton، صلاحيات الملفات |
+| offline | 47 | دورة حياة الامتداد والتحميل |
+| contract-runtime | 21 | عقد التشغيل مقابل runtime doubles |
+| mp-harness | 21 | تعدد العمليات وعزل الجلسات |
+| loader-unified / loader-v030 | 15 / 21 | التحميل عبر jiti والـfactory |
+| inheritance-matrix | 12 | وراثة الموديل/التفكير |
 
 ## المبادئ الصلبة
 
@@ -54,9 +68,11 @@ loader-v030 (21) · test-v030 (41) · config-poller-security (33) · offline (47
 
 ## الحالة
 
-- إصدار الكود: **p0.3.2** (235 اختبار أساس + 12 مصفوفة ميراث = 247).
-- النشر: staged على W1 (بانتظار بوابة `/reload` بشرية) ثم W4→W3→W2 ببوابات منفصلة.
-- القيود التشغيلية: same-uid ⇒ الأمان advisory؛ atomic claim ≠ exactly-once؛ `interrupted` يحتاج تأكيدًا.
+- إصدار الكود: **p0.3.6** — 286 اختبارًا PASS، `tsc --strict` نظيف.
+- النشر الحي المُتحقَّق منه: **W1 · W3 · W4 = p0.3.6**، كلٌّ بـ`provider_readiness=ready` و`tasks_allowed=true` (W2 في الطريق).
+- **لم يُنجَز بعد**: E2E هرمي حقيقي · أول Task Root بين Lead → W1 → W2/W3/W4 → Review/Merge.
+- القيود التشغيلية: same-uid ⇒ الأمان advisory؛ atomic claim ≠ exactly-once؛ `interrupted` يحتاج تأكيدًا؛
+  `/swarm-status` يعرض `poller: stopped` بمعنى «لا مهمة نشطة» لا «المؤقت متوقف» (يُصحَّح في إصدار لاحق).
 
 ## الرخصة
 

@@ -70,11 +70,11 @@ POL.writePolicyAtomic(policyFile, {
 });
 
 const rt = makeStrictRuntime("sess-w2", {
-  model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
+  model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
   thinking: "off", idle: true,
   registry: {
-    "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
-    "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null },
+    "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+    "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
   },
   cwd: workW,
 });
@@ -181,19 +181,34 @@ t("C10 every slash command renders its result through ctx.ui.notify (return valu
 })());
 t("C10b /model-sync and /swarm-status (p0.2.0 compatibility names) are both registered and responsive",
   !!rt.handlers.get("cmd:model-sync") && !!rt.handlers.get("cmd:swarm-status") &&
-  /bridge_version: p0\.3\.2/.test(rt.callCommand("model-sync") ?? "") &&
+  /bridge_version: p0\.3\.6/.test(rt.callCommand("model-sync") ?? "") &&
   /overall_sync_status: \w+/.test(rt.callCommand("model-sync") ?? "") &&
-  /bridge: swarm-team p0\.3\.2/.test(rt.callCommand("swarm-status") ?? ""));
+  /bridge: swarm-team p0\.3\.6/.test(rt.callCommand("swarm-status") ?? ""));
 
-// ---------------------------------------------------------------- C11: reload lifecycle
+// ---------------------------------------------------------------- C11: reload lifecycle (p0.3.6 contract)
+// FreePi fires session_shutdown for session replacement/internal reloads too — process-scoped
+// timers (sync + inbox poller serving a fixed ctl dir) must SURVIVE it; they die with the process.
 const pollerBefore = a.poller;
 rt.fireSessionShutdown();
-t("C11 session_shutdown stops the poller and sync timer (no orphans survive reload)",
-  a.poller?.state?.running === false && pollerBefore === a.poller);
+t("C11 session_shutdown does NOT stop process-scoped timers (survives session replacement)",
+  a.poller?.state?.running === true && pollerBefore === a.poller);
 rt.fireSessionStart();
 await waitStable(() => a.poller?.state?.running === true);
-t("C11b a reload (shutdown -> start) restarts exactly one poller", a.poller?.state?.running === true,
+t("C11b a repeated session_start never duplicates the poller (idempotent)", a.poller?.state?.running === true && pollerBefore === a.poller,
   `poller=${JSON.stringify(a.poller?.state)} errors=${a.errors.join(";")}`);
+
+// ---------------------------------------------------------------- C11c: global takeover across activations
+{
+  // a fresh activation (what a real reload builds) must take over the previous activation's
+  // process-scoped timers — exactly one live poller per process, never two
+  const aPrev = a;
+  const a2 = activate({ pi: rt.pi, configPath, cwd: workW });
+  rt.fireSessionStart();
+  await waitStable(() => a2.poller?.state?.running === true);
+  t("C11c a new activation takes over previous timers (exactly one live poller per process)",
+    a2.poller?.state?.running === true && aPrev.poller?.state?.running === false && a2.poller !== aPrev.poller,
+    `prev=${JSON.stringify(aPrev.poller?.state)} new=${JSON.stringify(a2.poller?.state)}`);
+}
 
 // ---------------------------------------------------------------- C12: invalid API detection end-to-end
 {

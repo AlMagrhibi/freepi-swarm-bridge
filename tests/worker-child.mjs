@@ -23,13 +23,13 @@ const briefs = [];
 const cfg = JSON.parse(fs.readFileSync(configPath, "utf8"));
 const member = cfg.members.find((m) => path.resolve(m.work_dir) === path.resolve(cwd)) ?? { worker_id: "w2" };
 const rt = makeStrictRuntime(`sess-${member.worker_id}`, {
-  model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
+  model: { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
   thinking: "off",
   idle: !fs.existsSync(path.join(flagsDir, "busy")),
   registry: {
-    "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null },
-    "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null },
-    "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null },
+    "free-pi/particle": { provider: "free-pi", id: "particle", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+    "free-pi/deepseek-v4.1-flash": { provider: "free-pi", id: "deepseek-v4.1-flash", reasoning: true, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
+    "free-pi/glm-5.3-flash": { provider: "free-pi", id: "glm-5.3-flash", reasoning: false, thinkingLevelMap: null , baseUrl: "https://api.freepi.ai/v1"},
   },
   cwd,
 });

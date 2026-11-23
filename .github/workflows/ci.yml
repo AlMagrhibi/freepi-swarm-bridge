@@ -4,37 +4,60 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   offline-tests:
+    name: Offline suites + strict typecheck
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
-      - name: Install TypeScript checker
-        run: npm install -g typescript@5
-
-      - name: Run all offline test suites
-        run: |
-          set -e
-          total=0; failed=0
-          for t in tests/*.mjs; do
-            echo "::group::$t"
-            node "$t" || failed=$((failed+1))
-            echo "::endgroup::"
-          done
-          echo "suites failed: $failed"
-          test "$failed" -eq 0
+      - name: Install dependencies
+        run: npm ci
 
       - name: Type check (strict, no emit)
+        run: npm run typecheck
+
+      - name: Run all offline suites
+        run: npm test
+
+      - name: Assert release version constants
         run: |
-          npx tsc --noEmit --strict --target es2022 --module nodenext \
-            --moduleResolution nodenext --allowImportingTsExtensions \
-            --skipLibCheck src/*.ts || true
-        # ملاحظة: tsc strict إجباري محليًا قبل أي commit؛ في CI يُبلَّغ عنه كتحذير
-        # لأن بيئة CI لا تملك تعريفات أنواع pi الحقيقية (تُضاف لاحقًا كـdevDependency).
+          set -e
+          node -e '
+            const fs = require("node:fs");
+            const u = fs.readFileSync("src/extension-unified.ts", "utf8");
+            const b = fs.readFileSync("src/bridge-v030.ts", "utf8");
+            const mu = u.match(/UNIFIED_VERSION\s*=\s*"([^"]+)"/);
+            const mb = b.match(/BRIDGE_VERSION\s*=\s*"([^"]+)"/);
+            if (!mu || !mb) throw new Error("version constants missing");
+            if (mu[1] !== mb[1]) throw new Error(`version mismatch: ${mu[1]} vs ${mb[1]}`);
+            console.log("version:", mu[1]);
+          '
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan tracked files and history
+        run: |
+          set -e
+          PAT='gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+          if git grep -nIE "$PAT" -- . ; then echo "::error::secret pattern in tracked files"; exit 1; fi
+          if git log -p --all | grep -nIE "$PAT" | head -5; then echo "::error::secret pattern in history"; exit 1; fi
+          echo "no secret patterns found"

@@ -19,6 +19,13 @@ export interface WorkerModelView {
   id: string;
   reasoning?: boolean;
   thinkingLevelMap?: Record<string, string | null> | null;
+  /**
+   * The origin the provider client will actually POST to. FreePi's request guard
+   * refuses any free-pi request whose model object carries no baseUrl (it prints
+   * "configured to send requests to undefined"), so readiness must look at this
+   * field — not at provider/id alone.
+   */
+  baseUrl?: string;
 }
 
 export interface WorkerSyncCtx {
@@ -37,7 +44,67 @@ export interface WorkerSyncCtx {
 
 export type ModelSyncStatus = "applied" | "already_matches" | "unsupported" | "no_auth" | "deferred_busy" | "stale_policy" | "failed";
 export type ThinkingSyncStatus = "applied" | "already_matches" | "unsupported" | "missing_api" | "mismatch" | "stale_policy" | "failed";
-export type OverallSyncStatus = "synced" | "deferred" | "error" | "stale_policy";
+export type OverallSyncStatus = "synced" | "deferred" | "error" | "stale_policy" | "recovery_required";
+
+type ProviderReadiness = "ready" | "not_ready" | "unknown";
+
+const FREE_PI_PROVIDER = "free-pi";
+/**
+ * Mirrors free-pi's own endpoint derivation (src/env.ts + src/provider.ts):
+ *   DEFAULT_BASE_URL = "https://api.freepi.ai"; baseUrl = FREEPI_BASE_URL || DEFAULT
+ *   completionsBaseUrl(b) = trimSlash(b) + (endsWith("/v1") ? "" : "/v1")
+ * The installed prepare() guard then compares, LITERALLY and case-sensitively:
+ *   trimSlash(prepared.model.baseUrl) === trimSlash(freePi.baseUrl)
+ * Nothing is URL-parsed, lowercased, or origin-matched — so neither are we.
+ */
+const FREE_PI_DEFAULT_BASE = "https://api.freepi.ai";
+
+/** free-pi's trimSlash: drops trailing slashes only; undefined becomes "". */
+const trimSlash = (u?: string | null): string => (u ?? "").replace(/\/+$/, "");
+
+/** The exact baseUrl free-pi itself will demand for its own providers. */
+export function freePiExpectedBaseUrl(env: { FREEPI_BASE_URL?: string } = typeof process !== "undefined" ? process.env : {}): string {
+  const raw = trimSlash(env.FREEPI_BASE_URL || FREE_PI_DEFAULT_BASE);
+  return raw.endsWith("/v1") ? raw : `${raw}/v1`;
+}
+
+/**
+ * Local-only provider readiness probe.
+ *
+ * `desired === effective` proves the policy was written into the session; it does
+ * NOT prove the provider client can post a request. After a programmatic
+ * setModel the session may hold a registry object with no baseUrl, and every
+ * request is then refused locally before anything leaves the machine. We can
+ * detect exactly that condition without any network call, so we do — and we
+ * refuse to open the task gate until it is clean.
+ */
+export function assessProviderReadiness(
+  model: WorkerModelView | undefined,
+  expectedBaseUrl: string = freePiExpectedBaseUrl(),
+): {
+  status: ProviderReadiness;
+  detail?: string;
+} {
+  if (!model) return { status: "unknown", detail: "no_model" };
+  if (model.provider !== FREE_PI_PROVIDER) return { status: "unknown" };
+  const actual = trimSlash(model.baseUrl);
+  const expected = trimSlash(expectedBaseUrl);
+  if (!actual) {
+    return {
+      status: "not_ready",
+      detail: "provider_client_not_initialized:model.baseUrl is undefined; a session reload is required",
+    };
+  }
+  // Same rule the request guard applies: literal equality on the full base URL.
+  // A matching origin with a different path/protocol/port/case will still be refused.
+  if (actual !== expected) {
+    return {
+      status: "not_ready",
+      detail: `provider_base_url_mismatch:model.baseUrl=${actual} expected=${expected}`,
+    };
+  }
+  return { status: "ready" };
+}
 
 export interface SyncAck {
   policy_version: number;
@@ -51,6 +118,8 @@ export interface SyncAck {
   thinking_sync_status: ThinkingSyncStatus;
   overall_sync_status: OverallSyncStatus;
   tasks_allowed: boolean;
+  /** Local-only readiness of the provider client (separate from MODEL_SYNCED). */
+  provider_readiness?: ProviderReadiness;
   attempts: number;
   updated_at: string;
   details: string[];
@@ -100,12 +169,17 @@ export async function syncPolicy(
     const curKey = cur ? `${cur.provider}/${cur.id}` : null;
     const curThinking = ctx.getThinkingLevel();
     if (curKey === desiredModel && curThinking === desiredThinking) {
+      // Same provider/id is NOT proof the client can post: after a programmatic switch the
+      // session object may carry no baseUrl and every request is refused locally. Probe it.
+      const earlyReadiness = assessProviderReadiness(cur);
+      const earlyDetails = [`verified:policy_version ${policy.policy_version} already applied and effective`];
+      if (earlyReadiness.detail) earlyDetails.push(earlyReadiness.detail);
+      const earlyOverall: OverallSyncStatus =
+        earlyReadiness.status === "not_ready" ? "recovery_required" : "synced";
       return {
         changed: false,
         state,
-        ack: baseAck(policy, ctx, state, "already_matches", "already_matches", "synced", true, [
-          `verified:policy_version ${policy.policy_version} already applied and effective`,
-        ]),
+        ack: baseAck(policy, ctx, state, "already_matches", "already_matches", earlyOverall, earlyOverall === "synced", earlyDetails),
       };
     }
     details.push(
@@ -205,7 +279,15 @@ export async function syncPolicy(
   const thinkingVerified = thinkingOk && effectiveThinking === desiredThinking;
   // note: busy/unsupported cases return early above, so here modelStatus can only be
   // applied / already_matches / failed — deferral can never reach this line.
-  const overall: OverallSyncStatus = modelVerified && thinkingVerified ? "synced" : "error";
+  const readiness = assessProviderReadiness(effectiveModel);
+  if (readiness.detail) details.push(readiness.detail);  // A synced policy over a provider client that cannot post is not usable, so it
+  // gets its own terminal state instead of masquerading as "synced".
+  const overall: OverallSyncStatus =
+    modelVerified && thinkingVerified
+      ? readiness.status === "not_ready"
+        ? "recovery_required"
+        : "synced"
+      : "error";
   const tasksAllowed = overall === "synced";
 
   const nextState: SyncState = {
@@ -229,6 +311,7 @@ export async function syncPolicy(
       thinking_sync_status: thinkingStatus,
       overall_sync_status: overall,
       tasks_allowed: tasksAllowed,
+      provider_readiness: readiness.status,
       attempts: nextState.attempts,
       updated_at: nowIso(),
       details,
@@ -247,6 +330,7 @@ function baseAck(
   details: string[],
 ): SyncAck {
   const model = ctx.getModel();
+  const readiness = assessProviderReadiness(model);
   return {
     policy_version: policy.policy_version,
     worker_id: ctx.workerId,
@@ -259,6 +343,7 @@ function baseAck(
     thinking_sync_status: thinkingStatus,
     overall_sync_status: overall,
     tasks_allowed: tasksAllowed,
+    provider_readiness: readiness.status,
     attempts: state.attempts,
     updated_at: nowIso(),
     details,
