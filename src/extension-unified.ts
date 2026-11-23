@@ -20,14 +20,23 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { SwarmBridge, parseTeamDoc } from "./bridge-v030.ts";
 import { InboxPoller } from "./poller.ts";
+import { Journal, newAttemptId } from "./journal.ts";
+import { commitResult, closeState, reconcile } from "./commit.ts";
+import {
+  MARKER_FILE,
+  newRunKey,
+  readMarker,
+  consumeMarker,
+  type AttemptBinding,
+} from "./marker.ts";
 import { resolveMe, defaultConfigPath, type RuntimeConfig } from "./runtime-config.ts";
 import { readAnyPolicy, type AnyPolicy } from "./policy.ts";
 import { syncPolicy, type SyncAck, type SyncState, type WorkerSyncCtx, type WorkerModelView } from "./worker-sync-v2.ts";
 import type { ThinkingLevel } from "./policy.ts";
 
-export const UNIFIED_VERSION = "p0.3.7";
+export const UNIFIED_VERSION = "p0.4.0";
 /** Completion marker the agent writes into its work_dir (agents cannot run slash commands). */
-export const DONE_FILE = ".swarm-done.json";
+export const DONE_FILE = MARKER_FILE;
 
 export interface RuntimeDeps {
   pi: any;
@@ -102,7 +111,9 @@ export function activate(deps: RuntimeDeps): Activation {
   let me: { worker_id: string; ctl_dir: string; role: string } | undefined;
   let poller: InboxPoller | undefined;
   let syncTimer: ReturnType<typeof setInterval> | undefined;
-  let currentTask: { task_id: string; started_at: number; work_dir?: string } | undefined;
+  let currentTask: (AttemptBinding & { root_task_id?: string }) | undefined;
+  let journal: Journal | undefined;
+  const markerRejects = new Map<string, string>();
   let lastAck: SyncAck | undefined;
   const pollerEvents: { type: string; at: number; detail?: string }[] = [];
   let lastAckSig = "";
@@ -421,6 +432,44 @@ export function activate(deps: RuntimeDeps): Activation {
     ].join("\n");
   });
 
+  // ---- telemetry: a stable file a future dashboard can read without touching the runtime ----
+  let telemetryTicks = 0;
+  let lastTelemetryAt = 0;
+  let lastBriefAt: string | undefined;
+  const writeTelemetry = (force = false) => {
+    const t = now();
+    if (!force && t - lastTelemetryAt < 2000) return;
+    lastTelemetryAt = t;
+    if (!me?.ctl_dir) return;
+    const ready = !!lastAck && lastAck.provider_readiness === "ready";
+    const body = {
+      schema: "swarm.poller-telemetry/v1",
+      at: new Date(t).toISOString(),
+      worker_id: me.worker_id,
+      session_id: sessionId,
+      bridge_version: UNIFIED_VERSION,
+      poller_running: poller ? poller.state.running : false,
+      poller_tick_count: telemetryTicks,
+      active_task: currentTask?.task_id ?? null,
+      active_attempt: currentTask?.attempt_id ?? null,
+      agent_busy: !(lastCtx?.isIdle?.() ?? true),
+      model_ready: ready && (lastAck?.overall_sync_status === "synced" || lastAck?.model_sync_status === "applied"),
+      tasks_allowed: lastAck?.tasks_allowed ?? false,
+      last_successful_request: lastBriefAt ?? null,
+      last_error: errors.length ? errors[errors.length - 1] : null,
+      poller_events: pollerEvents.length,
+      marker_rejections: markerRejects.size,
+    };
+    try {
+      const f = path.join(me.ctl_dir, "poller-telemetry.json");
+      const tmp = `${f}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+      fs.renameSync(tmp, f);
+    } catch {
+      /* telemetry must never break the runtime */
+    }
+  };
+
   // ---- executor tick: claim one task, brief the agent ----
   const tick = () => {
     if (!bridge) return { reason: "no_bridge" };
@@ -429,19 +478,53 @@ export function activate(deps: RuntimeDeps): Activation {
     if (lastAck && !lastAck.tasks_allowed) return { reason: `sync_blocked:${lastAck.overall_sync_status}` };
     const rr = bridge.claimNext();
     if (!rr.claimed) return { reason: rr.rejected?.join(",") ?? "idle" };
-    currentTask = { task_id: rr.claimed.task_id, started_at: now(), work_dir: rr.claimed.work_dir };
+    const attemptId = newAttemptId(now());
+    const runKey = newRunKey();
+    const binding: AttemptBinding = {
+      task_id: rr.claimed.task_id,
+      attempt_id: attemptId,
+      worker_id: me?.worker_id ?? "unknown",
+      run_key: runKey,
+      work_dir: rr.claimed.work_dir,
+      started_at: now(),
+    };
+    currentTask = { ...binding, root_task_id: rr.claimed.root_task_id };
+    try {
+      journal?.append({
+        type: "claimed",
+        task_id: binding.task_id,
+        attempt_id: attemptId,
+        worker_id: binding.worker_id,
+        root_task_id: rr.claimed.root_task_id,
+        detail: rr.claimed.assigned_to?.worker_id,
+      });
+      journal?.append({ type: "started", task_id: binding.task_id, attempt_id: attemptId, worker_id: binding.worker_id });
+    } catch (e: any) {
+      errors.push(`journal_claim:${e?.message ?? e}`);
+    }
     const brief = [
       `[swarm task ${rr.claimed.task_id}] root=${rr.claimed.root_task_id} from=${rr.claimed.assigned_by.worker_id}`,
       `objective: ${rr.claimed.objective}`,
       `acceptance: ${rr.claimed.acceptance_criteria.join("; ")}`,
       `work_dir: ${rr.claimed.work_dir}`,
       `when finished WRITE THIS FILE (agents cannot execute slash commands):`,
-      `${rr.claimed.work_dir}/${DONE_FILE} = {"status":"success"|"failure","summary":"...","artifacts":["path",...]}`,
-      `the runner picks the marker up within one poll interval and records the result; no reply needed.`,
+      `${rr.claimed.work_dir}/${DONE_FILE}`,
+      `its content MUST be exactly these keys: ${JSON.stringify({
+        task_id: binding.task_id,
+        attempt_id: attemptId,
+        worker_id: binding.worker_id,
+        run_key: runKey,
+        status: "success",
+        summary: "what you did",
+        artifacts: ["relative/path"],
+      })}`,
+      `the runner verifies task, attempt, worker and run_key, records the result, then deletes the file.`,
     ].join("\n");
     try {
       if (deps.writeBrief) deps.writeBrief(brief);
       pi.sendUserMessage(brief);
+      lastBriefAt = new Date(now()).toISOString();
+      writeTelemetry(true);
     } catch (e: any) {
       return { reason: `send_failed:${e?.message ?? e}` };
     }
@@ -454,34 +537,64 @@ export function activate(deps: RuntimeDeps): Activation {
   };
 
   // ---- completion marker: agents cannot execute slash commands, so the runner watches a file ----
+  // The marker must be bound to the in-flight task AND attempt AND worker AND run_key, so a stale,
+  // forged or replayed marker is refused instead of completing the wrong task.
   const autoComplete = () => {
+    telemetryTicks += 1;
+    writeTelemetry();
     if (!bridge || !currentTask) return;
-    const dir = currentTask.work_dir;
-    if (!dir) return;
-    let raw: string;
-    try {
-      raw = fs.readFileSync(path.join(dir, DONE_FILE), "utf8");
-    } catch {
-      return; // no marker yet
+    const binding = currentTask;
+    const r = readMarker(binding);
+    if (!r.ok) {
+      if (r.reason && r.reason !== "no_marker") {
+        const last = markerRejects.get(binding.task_id);
+        if (last !== r.reason) {
+          markerRejects.set(binding.task_id, r.reason);
+          pollerEvents.push({ type: "marker_rejected", at: now(), detail: `${binding.task_id}:${r.reason}` });
+        }
+      }
+      return;
     }
-    let parsed: any;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return; // half-written or malformed marker: retry on the next tick
+    const payload = {
+      success: r.accepted!.status === "success",
+      summary: r.accepted!.summary,
+      artifacts: r.accepted!.artifacts,
+      checks: ["marker", `run_key:${binding.run_key.slice(0, 6)}`],
+    };
+    // Result commit is exactly-once per (task, attempt, digest); execution is at-least-once.
+    const outcome = commitResult(
+      me!.ctl_dir,
+      binding.task_id,
+      binding.attempt_id,
+      binding.worker_id,
+      payload,
+      journal!,
+      { root_task_id: (binding as any).root_task_id },
+    );
+    if (!outcome.ok) {
+      pollerEvents.push({ type: "commit_refused", at: now(), detail: `${binding.task_id}:${outcome.reason}` });
+      errors.push(`commit_refused:${binding.task_id}:${outcome.reason}`);
+      return;
     }
-    const status = String(parsed?.status ?? "").toLowerCase();
-    if (status !== "success" && status !== "failure") return;
-    const success = status === "success";
-    const summary = String(parsed?.summary ?? "").trim() || (success ? "done" : "failed");
-    const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts.map((x: any) => String(x)) : [];
-    const rr = bridge.complete(currentTask.task_id, { success, summary, artifacts, checks: ["done-marker"] });
-    if (!rr?.ok) return;
-    const id = currentTask.task_id;
+    // Keep the bridge's own bookkeeping in step (state file, protocol result shape).
+    const rr = bridge.complete(binding.task_id, {
+      success: payload.success,
+      summary: payload.summary,
+      artifacts: payload.artifacts,
+      checks: payload.checks,
+    });
+    if (!rr?.ok) {
+      pollerEvents.push({ type: "commit_refused", at: now(), detail: `${binding.task_id}:bridge:${rr?.reason}` });
+      return;
+    }
+    if (outcome.duplicate) pollerEvents.push({ type: "duplicate_completion", at: now(), detail: binding.task_id });
+    closeState(me!.ctl_dir, binding.task_id, payload.success);
     currentTask = undefined;
+    markerRejects.delete(binding.task_id);
     poller?.release();
-    pollerEvents.push({ type: "auto_complete", at: now(), detail: `${id}:${status}` });
-    try { fs.unlinkSync(path.join(dir, DONE_FILE)); } catch { /* marker cleanup is best effort */ }
+    pollerEvents.push({ type: "auto_complete", at: now(), detail: `${binding.task_id}:${r.accepted!.status}` });
+    consumeMarker(binding.work_dir);
+    writeTelemetry(true);
   };
 
   // ---- lifecycle: poller + sync timer with error backoff, single instance, deterministic teardown ----
@@ -581,6 +694,23 @@ export function activate(deps: RuntimeDeps): Activation {
       started = true;
       loadBridge();
       publish();
+      // Durable journal + crash recovery: replay transitions and repair the two shapes a crash
+      // can leave behind (result without journal record, open state for a terminal task).
+      if (me?.ctl_dir) {
+        try {
+          journal = new Journal(path.join(me.ctl_dir, "journal.ndjson"));
+          const actions = reconcile(me.ctl_dir, journal).filter((a) => a.action !== "noop");
+          if (actions.length) {
+            for (const a of actions) {
+              pollerEvents.push({ type: `reconciled_${a.action}`, at: now(), detail: `${a.task_id}` });
+            }
+            journal.append({ type: "reconciled", worker_id: me.worker_id, detail: `${actions.length} repaired` });
+          }
+        } catch (e: any) {
+          errors.push(`journal_init:${e?.message ?? e}`);
+          journal = undefined;
+        }
+      }
       // Timers start IMMEDIATELY: a rejected initial sync must never leave the worker with no
       // poller and no sync timer (the p0.3.1-style silent death). The initial sync runs on its own.
       startPolling();

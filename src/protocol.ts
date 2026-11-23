@@ -335,24 +335,112 @@ export function collect(
   return { status, results, missing, invalid, rejected, duplicates };
 }
 
+export interface TeamResultChild {
+  task_id: string;
+  worker_id: string;
+  /** The executor actor this child was assigned to at dispatch time (p0.4.0). */
+  target: string;
+  status: string;
+  success: boolean;
+  summary: string;
+  artifacts: string[];
+  /** Flat list of artifact references for downstream tooling (same content as `artifacts`). */
+  artifact_references: string[];
+  started_at?: string;
+  finished_at?: string;
+}
+
 export interface TeamResult {
   schema: "swarm.team-result/v1";
   root_task_id: string;
   run_id: string;
   team_id: string;
+  /** Worker that ran the leader role (wrote this aggregate). */
+  source_worker?: string;
+  /** Where the aggregate is going: the primary orchestrator. */
+  destination?: string;
   status: "complete" | "partial" | "pending" | "timeout" | "failed";
   child_tasks: number;
+  /** Explicit id list, so a reader never has to re-derive it from files. */
+  child_task_ids?: string[];
   completed: number;
   failed: number;
   rejected: { task_id: string; errors: string[] }[];
   invalid: { task_id: string; error: string }[];
   verification: { verified: boolean; detail: string };
-  children: { task_id: string; worker_id: string; status: string; success: boolean; summary: string; artifacts: string[] }[];
+  children: TeamResultChild[];
+  artifact_references?: string[];
+  started_at?: string;
   finished_at: string;
 }
 
+export interface TeamResultValidation {
+  ok: boolean;
+  errors: string[];
+  /** Fields introduced in p0.4.0; absent in p0.3.7 payloads (backward compatible reads). */
+  legacy: string[];
+}
+
+/**
+ * Structural validation of an aggregate. Backward compatible on purpose: fields added in p0.4.0
+ * are reported in `legacy` when missing rather than failing the payload, so a p0.3.7 result file
+ * still validates. Everything that existed in v1 stays mandatory.
+ */
+export function validateTeamResult(body: any): TeamResultValidation {
+  const errors: string[] = [];
+  const legacy: string[] = [];
+  if (!body || typeof body !== "object") return { ok: false, errors: ["not_an_object"], legacy };
+  if (body.schema !== "swarm.team-result/v1") errors.push("schema");
+  for (const k of ["root_task_id", "run_id", "team_id", "status", "finished_at"]) {
+    if (typeof body[k] !== "string" || !body[k]) errors.push(`missing:${k}`);
+  }
+  for (const k of ["child_tasks", "completed", "failed"]) {
+    if (typeof body[k] !== "number" || body[k] < 0) errors.push(`bad:${k}`);
+  }
+  if (!Array.isArray(body.children)) errors.push("children:not_array");
+  for (const k of ["source_worker", "destination", "child_task_ids", "artifact_references", "started_at"]) {
+    if (body[k] === undefined) legacy.push(k);
+  }
+  if (Array.isArray(body.children)) {
+    for (const c of body.children) {
+      if (!c || typeof c.task_id !== "string") errors.push("child:missing_task_id");
+      if (c && typeof c.worker_id !== "string") errors.push(`child:${c.task_id}:missing_worker_id`);
+      if (c && c.target === undefined) legacy.push(`child:${c.task_id}:target`);
+      if (c && typeof c.success !== "boolean") errors.push(`child:${c.task_id}:bad_success`);
+    }
+    if (Array.isArray(body.child_task_ids)) {
+      const declared = [...body.child_task_ids].sort().join("|");
+      const actual = body.children.map((c: any) => String(c?.task_id)).sort().join("|");
+      if (declared !== actual) errors.push("child_task_ids_mismatch");
+    }
+    if (typeof body.child_tasks === "number" && Array.isArray(body.collect?.missing)) {
+      // `child_tasks` counts every expected child (delivered + missing + rejected + invalid),
+      // so compare against that, never against children.length alone.
+      const expected =
+        body.children.length +
+        body.collect.missing.length +
+        (Array.isArray(body.rejected) ? body.rejected.length : 0) +
+        (Array.isArray(body.invalid) ? body.invalid.length : 0);
+      if (expected !== body.child_tasks) errors.push("child_count_mismatch");
+    }
+    const ids = new Set<string>();
+    for (const c of body.children) {
+      if (c && ids.has(c.task_id)) errors.push(`child:${c.task_id}:duplicate`);
+      if (c) ids.add(c.task_id);
+    }
+  }
+  if (body.verification?.verified === true && (body.failed > 0 || body.completed !== body.child_tasks)) {
+    errors.push("verified_but_incomplete");
+  }
+  return { ok: errors.length === 0, errors: [...new Set(errors)], legacy: [...new Set(legacy)] };
+}
+
 /** Leader -> primary. Aggregates only verified lineage, and never claims success on gaps. */
-export function aggregateTeamResult(root: TaskEnvelope, outcome: CollectOutcome): TeamResult {
+export function aggregateTeamResult(
+  root: TaskEnvelope,
+  outcome: CollectOutcome,
+  targets?: Map<string, string>,
+): TeamResult {
   const completed = outcome.results.filter((r) => r.status === "completed" && r.success).length;
   const failed = outcome.results.filter((r) => r.status === "failed" || !r.success).length;
   const expected = outcome.results.length + outcome.missing.length + outcome.rejected.length + outcome.invalid.length;
@@ -366,13 +454,28 @@ export function aggregateTeamResult(root: TaskEnvelope, outcome: CollectOutcome)
       : outcome.status === "pending"
         ? "pending"
         : "failed";
+  const children: TeamResultChild[] = outcome.results.map((r) => ({
+    task_id: r.task_id,
+    worker_id: r.worker_id,
+    target: targets?.get(r.task_id) ?? r.worker_id,
+    status: r.status,
+    success: r.success,
+    summary: r.summary,
+    artifacts: r.artifacts,
+    artifact_references: r.artifacts,
+    started_at: (r as any).started_at,
+    finished_at: (r as any).finished_at ?? (r as any).reported_at,
+  }));
   return {
     schema: "swarm.team-result/v1",
     root_task_id: root.task_id,
     run_id: root.run_id,
     team_id: root.team_id,
+    source_worker: root.assigned_by?.worker_id,
+    destination: "primary",
     status,
     child_tasks: expected,
+    child_task_ids: children.map((c) => c.task_id),
     completed,
     failed,
     rejected: outcome.rejected,
@@ -381,14 +484,9 @@ export function aggregateTeamResult(root: TaskEnvelope, outcome: CollectOutcome)
       verified: complete && failed === 0,
       detail: complete ? `${completed}/${expected} children verified` : `${outcome.missing.length} missing, ${outcome.rejected.length} rejected, ${outcome.invalid.length} invalid`,
     },
-    children: outcome.results.map((r) => ({
-      task_id: r.task_id,
-      worker_id: r.worker_id,
-      status: r.status,
-      success: r.success,
-      summary: r.summary,
-      artifacts: r.artifacts,
-    })),
+    children,
+    artifact_references: children.flatMap((c) => c.artifact_references),
+    started_at: root.created_at,
     finished_at: nowIso(),
   };
 }

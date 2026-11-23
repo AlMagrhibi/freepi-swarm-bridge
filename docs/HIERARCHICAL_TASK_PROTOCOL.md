@@ -20,6 +20,36 @@ work and the task stayed `running` forever. Completion is a **file** the agent w
 - `/task-done` still exists for a human operator at the keyboard; it is no longer what the
   brief asks for.
 
+### p0.4.0 — the marker is attempt-bound (breaking change)
+
+The marker above is **no longer sufficient**. Since p0.4.0 the runner issues, at claim time, a
+random `run_key` and an `attempt_id`, and the marker must echo them:
+
+```json
+// <work_dir>/.swarm-done.json — p0.4.0
+{
+  "task_id": "SUB-1",
+  "attempt_id": "a1x2y3-4f5-1-9ab7c6d5",
+  "worker_id": "w2",
+  "run_key": "<32 hex chars, printed in the brief>",
+  "status": "success",
+  "summary": "what was done",
+  "artifacts": ["relative/path"]
+}
+```
+
+The brief prints an exact template with the four binding values filled in. A marker that does not
+match all four is refused, with a `marker_rejected` poller event naming the reason
+(`wrong_task`, `wrong_attempt`, `wrong_worker`, `bad_run_key`, `artifact_escape`, …).
+
+**Compatibility note:** markers written by an old (p0.3.7) agent — with no binding fields — are
+rejected (`missing_fields`). This is deliberate: an unbound marker cannot be distinguished from a
+stale or forged one. Upgrade the extension on every worker before dispatching new work.
+
+When the marker is accepted: the result is committed atomically (temp → fsync → rename), the
+journal records `completed`/`failed` with an idempotency key, the state file is closed, the marker
+is deleted. Replaying the same marker after a crash is a `duplicate` no-op, never a second result.
+
 ## Lineage
 
 ```

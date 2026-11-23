@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.1.0-rc.3] — 2026-11-23
+
+Sprint إغلاق حواجز Stable. النسخة الكودية: **p0.4.0**.
+**370 PASS / 0 FAIL** · 20 مجموعة · `tsc --strict` exit 0.
+
+### أُضيف — Durable Task Journal
+- `src/journal.ts`: سجل JSONL append-only مع `fsync` لكل سجل. يعطي **Exactly-Once Result Commit**
+  و**At-Least-Once Execution** — بالاسم الصحيح، دون ادعاء exactly-once execution.
+- `src/commit.ts`: كتابة ذرّية للنتيجة (temp → fsync → rename) ثم تسجيل الـjournal، ثم إغلاق
+  الحالة. `reconcile()` يُصلح شكلَي الانهيار بعد `session_start`، وهو idempotent ولا يخترع نتائج.
+- `attempt_id` مستقر لكل محاولة + `idempotency_key = task|attempt|digest`.
+- `interrupted` كحالة غير نهائية صريحة.
+
+### أُصلح — Completion Marker Security (p0.4.0)
+- الماركر مربوط الآن بـ`task_id` + `attempt_id` + `worker_id` + `run_key` (32 بايت عشوائية
+  تُصدر عند الـclaim ولا تُكتب على القرص).
+- مرفوض: ماركر قديم، مهمة أخرى، عامل آخر، إعادة لعب بعد restart، ملف كبير، symlink،
+  دليل مكان الملف، ومسار أثر يخرج من `work_dir` (traversal/absolute/symlink).
+- **Breaking:** ماركر p0.3.7 غير المربوط لم يعد يُقبل (مقصود).
+
+### أُصلح — Team Result Protocol
+- كل طفل يحمل `worker_id` **و**`target`، وأُضيف `source_worker`, `destination`,
+  `child_task_ids`, `artifact_references`, `started_at`.
+- `validateTeamResult()` يتحقق من الهوية والتناسق ويرفض `verified_but_incomplete`،
+  `child_task_ids_mismatch`، التكرار. **متوافق رجعيًا** مع ملفات p0.3.7 (تُصنَّف كـlegacy لا كخطأ).
+
+### أُضيف — Poller Telemetry
+- `ctl/poller-telemetry.json`: `poller_running`, `poller_tick_count`, `active_task`,
+  `agent_busy`, `model_ready`, `tasks_allowed`, `last_successful_request`, `last_error`.
+  الـpoller العام لا يتوقف — هو مستقبل المهام القادمة.
+
+### أُضيف — الوثائق
+- `docs/TASK_JOURNAL.md` — الضمانات الحقيقية والقيود.
+- `docs/SECURITY_ISOLATION.md` — أربعة مستويات عزل، نموذج التهديد، Risk Acceptance، وخطة
+  ترحيل لعزل حسابات Linux (غير منفَّذة).
+- `tools/load-stability.mjs` — قياس CPU/RAM/FD/Queue على نافذة قصيرة.
+
 ## [0.1.0-rc.2] — 2026-11-23
 
 ### أُصلح — أهم تغيير وظيفي

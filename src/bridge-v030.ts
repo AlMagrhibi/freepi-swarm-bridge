@@ -22,7 +22,7 @@ import * as path from "node:path";
 import { authorize, readRole, type Role } from "./roles.ts";
 import * as P from "./protocol.ts";
 
-export const BRIDGE_VERSION = "p0.3.7";
+export const BRIDGE_VERSION = "p0.4.0";
 export const TEAM_SCHEMA = "swarm.team/v1";
 
 export interface TeamMember {
@@ -285,8 +285,20 @@ export class SwarmBridge {
       root_task_id: rootId,
       parent_task_id: null,
     };
-    const agg = P.aggregateTeamResult(rootTask, outcome);
-    const body = { ...agg, collect: { missing: outcome.missing, duplicates: outcome.duplicates }, collected_at: iso(this.now()) };
+    const agg = P.aggregateTeamResult(
+      rootTask,
+      outcome,
+      new Map(kids.map((k) => [k.task_id, k.assigned_to.worker_id])),
+    );
+    const body = {
+      ...agg,
+      collect: { missing: outcome.missing, duplicates: outcome.duplicates },
+      collected_at: iso(this.now()),
+    };
+    const validation = P.validateTeamResult(body);
+    if (!validation.ok) {
+      throw new Error(`team_result_invalid:${validation.errors.join(",")}`);
+    }
     writeJsonAtomic(path.join(teamDir(this.ctlDir, rootId), "result.json"), body);
     return agg;
   }

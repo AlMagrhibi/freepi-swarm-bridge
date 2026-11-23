@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * done-marker.mjs — p0.3.7 completion protocol.
+ * done-marker.mjs — p0.4.0 completion protocol (attempt-bound markers).
  *
  * Why this exists: a live E2E showed agents cannot execute slash commands. The brief used to say
  * "reply with /task-done ...", which no runtime executes, so executors finished the work but the
- * task stayed `running` forever. Completion is now a FILE the agent writes into its work_dir:
- *   <work_dir>/.swarm-done.json = {"status":"success"|"failure","summary":"...","artifacts":[...]}
- * The poller honours it on the next tick, before its own busy check.
+ * task stayed `running` forever. Completion is now a FILE the agent writes into its work_dir,
+ * bound to the in-flight task+attempt+worker+run_key (p0.4.0).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -93,10 +92,29 @@ const disp = leader.delegate({
 });
 t("D1 task dispatched and claimed", disp.ok && await settle(() => readState("DM-1") === "running"));
 
-// ---- the brief must NOT tell agents to reply with a slash command
 const brief = rt.sent.find((m) => m.includes("DM-1")) ?? "";
-t("D2 brief names the marker file and drops the unusable 'reply with /task-done' instruction",
-  brief.includes(DONE_FILE) && !/reply with: \/task-done/.test(brief), JSON.stringify(brief.slice(0, 160)));
+const attemptId = (brief.match(/"attempt_id":"([^"]+)"/) ?? [])[1];
+const runKey = (brief.match(/"run_key":"([^"]+)"/) ?? [])[1];
+t("D1b the brief carries a real attempt id and a per-attempt run_key",
+  !!attemptId && !!runKey && runKey.length === 32, `${attemptId} / ${String(runKey).slice(0, 8)}…`);
+
+const mkMarker = (over = {}) => ({
+  task_id: "DM-1",
+  attempt_id: attemptId,
+  worker_id: "w2",
+  run_key: runKey,
+  status: "success",
+  summary: "marker path verified",
+  artifacts: ["stats.py", "cli.py"],
+  ...over,
+});
+
+// ---- the brief must NOT tell agents to reply with a slash command, and must carry the binding
+// (brief/attemptId/runKey are captured right after D1)
+t("D2 brief names the marker file, drops 'reply with /task-done', and carries task/attempt/run_key",
+  brief.includes(DONE_FILE) && !/reply with: \/task-done/.test(brief) &&
+  brief.includes(attemptId) && brief.includes(runKey),
+  JSON.stringify(brief.slice(-200)));
 
 // ---- a malformed / incomplete marker must not complete anything and must not kill the timer
 fs.writeFileSync(path.join(workW, DONE_FILE), "{not json");
@@ -105,23 +123,28 @@ t("D3 malformed marker is ignored (task stays running, poller still alive)",
   readState("DM-1") === "running" && a.poller?.state?.running === true);
 
 // ---- wrong status value is refused
-fs.writeFileSync(path.join(workW, DONE_FILE), JSON.stringify({ status: "done-ish", summary: "x" }));
+fs.writeFileSync(path.join(workW, DONE_FILE), JSON.stringify(mkMarker({ status: "done-ish" })));
 await new Promise((r) => setTimeout(r, 500));
 t("D4 marker with an unknown status is refused", readState("DM-1") === "running");
 
-// ---- a valid marker completes the task with lineage and artifacts
-fs.writeFileSync(path.join(workW, DONE_FILE), JSON.stringify({
-  status: "success", summary: "marker path verified", artifacts: ["stats.py", "cli.py"],
-}));
+// ---- a legacy p0.3.7 marker (no binding at all) is now refused, by design
+fs.writeFileSync(path.join(workW, DONE_FILE), JSON.stringify({ status: "success", summary: "legacy", artifacts: [] }));
+await new Promise((r) => setTimeout(r, 500));
+t("D4b legacy unbound marker (p0.3.7 shape) is refused instead of completing the task",
+  readState("DM-1") === "running" && (a.pollerEvents ?? []).some((e) => e.type === "marker_rejected"));
+
+// ---- a valid, fully bound marker completes the task with lineage and artifacts
+fs.writeFileSync(path.join(workW, DONE_FILE), JSON.stringify(mkMarker()));
 const completed = await settle(() => readResult("DM-1") !== undefined);
 const res = readResult("DM-1") ?? {};
-t("D5 valid marker auto-completes the task within one poll interval", completed && readState("DM-1") === "completed",
+t("D5 valid bound marker auto-completes the task within one poll interval", completed && readState("DM-1") === "completed",
   `state=${readState("DM-1")}`);
-t("D6 the recorded result carries the agent's summary, artifacts and lineage",
+t("D6 the recorded result carries summary, artifacts, lineage, attempt and digest",
   res.success === true && res.summary === "marker path verified" &&
   Array.isArray(res.artifacts) && res.artifacts.join(",") === "stats.py,cli.py" &&
-  res.task_id === "DM-1" && res.root_task_id === "ROOT-DM",
-  JSON.stringify({ s: res.success, sum: res.summary, art: res.artifacts, tid: res.task_id, root: res.root_task_id }));
+  res.task_id === "DM-1" && res.root_task_id === "ROOT-DM" &&
+  res.attempt_id === attemptId && typeof res.digest === "string",
+  JSON.stringify({ tid: res.task_id, root: res.root_task_id, att: res.attempt_id, dig: res.digest?.slice(0, 8) }));
 t("D7 the marker file is removed after it is consumed", !fs.existsSync(path.join(workW, DONE_FILE)));
 t("D8 an auto_complete lifecycle event is recorded", (a.pollerEvents ?? []).some((e) => e.type === "auto_complete" && String(e.detail).startsWith("DM-1")));
 t("D9 the poller keeps running afterwards (no duplicate, no death)", a.poller?.state?.running === true);
