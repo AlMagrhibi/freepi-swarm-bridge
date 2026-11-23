@@ -34,7 +34,7 @@ import { readAnyPolicy, type AnyPolicy } from "./policy.ts";
 import { syncPolicy, type SyncAck, type SyncState, type WorkerSyncCtx, type WorkerModelView } from "./worker-sync-v2.ts";
 import type { ThinkingLevel } from "./policy.ts";
 
-export const UNIFIED_VERSION = "p0.4.0";
+export const UNIFIED_VERSION = "p0.4.1";
 /** Completion marker the agent writes into its work_dir (agents cannot run slash commands). */
 export const DONE_FILE = MARKER_FILE;
 
@@ -561,6 +561,17 @@ export function activate(deps: RuntimeDeps): Activation {
       artifacts: r.accepted!.artifacts,
       checks: ["marker", `run_key:${binding.run_key.slice(0, 6)}`],
     };
+    // The committed result must satisfy the wire protocol (a p0.3.7 leader may be collecting it),
+    // so the claimed task envelope is required; without it we refuse instead of writing a result
+    // every reader would reject.
+    let taskEnv: any;
+    try {
+      taskEnv = JSON.parse(fs.readFileSync(path.join(me!.ctl_dir, "state", `${binding.task_id}.json`), "utf8"));
+    } catch (e: any) {
+      pollerEvents.push({ type: "commit_refused", at: now(), detail: `${binding.task_id}:no_task_envelope` });
+      errors.push(`commit_refused:${binding.task_id}:no_task_envelope`);
+      return;
+    }
     // Result commit is exactly-once per (task, attempt, digest); execution is at-least-once.
     const outcome = commitResult(
       me!.ctl_dir,
@@ -569,7 +580,7 @@ export function activate(deps: RuntimeDeps): Activation {
       binding.worker_id,
       payload,
       journal!,
-      { root_task_id: (binding as any).root_task_id },
+      { task: taskEnv },
     );
     if (!outcome.ok) {
       pollerEvents.push({ type: "commit_refused", at: now(), detail: `${binding.task_id}:${outcome.reason}` });

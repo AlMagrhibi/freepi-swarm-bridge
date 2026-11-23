@@ -17,6 +17,12 @@ fs.mkdirSync(ROOT, { recursive: true });
 
 const J = await import(pathToFileURL(path.join(SRC, "journal.ts")).href);
 const C = await import(pathToFileURL(path.join(SRC, "commit.ts")).href);
+const P = await import(pathToFileURL(path.join(SRC, "protocol.ts")).href);
+const mkTask = (id) => P.makeTask({
+  task_id: id, parent_task_id: null, root_task_id: `ROOT-${id}`, run_id: "run-j", team_id: "T01",
+  assigned_by: { worker_id: "w1", role: "TEAM_LEADER" }, assigned_to: { worker_id: "w2", role: "EXECUTOR" },
+  objective: "journal test", acceptance_criteria: ["x"], work_dir: "/tmp",
+});
 
 const results = [];
 const t = (n, p, note = "") => {
@@ -47,22 +53,22 @@ t("J3 claim record carries stable task id, attempt id and worker identity",
   first.task_id === "T1" && first.attempt_id === "att-1" && first.worker_id === "w2");
 
 // J4 exactly-once result commit
-const o1 = C.commitResult(ctl, "T1", "att-1", "w2", payload, j);
+const o1 = C.commitResult(ctl, "T1", "att-1", "w2", payload, j, { task: mkTask("T1") });
 t("J4 first completion commits a result file and returns duplicate=false",
   o1.ok === true && o1.duplicate === false && fs.existsSync(C.resultPath(ctl, "T1")));
 
 // J5 replay of the identical payload is a no-op (exactly-once result commit)
-const o2 = C.commitResult(ctl, "T1", "att-1", "w2", payload, j);
+const o2 = C.commitResult(ctl, "T1", "att-1", "w2", payload, j, { task: mkTask("T1") });
 t("J5 replaying the identical completion is detected as a duplicate and writes nothing new",
   o2.ok === true && o2.duplicate === true);
 
 // J6 artifact reordering must NOT look like a new completion
-const o3 = C.commitResult(ctl, "T1", "att-1", "w2", { ...payload, artifacts: ["b.py", "a.py"] }, j);
+const o3 = C.commitResult(ctl, "T1", "att-1", "w2", { ...payload, artifacts: ["b.py", "a.py"] }, j, { task: mkTask("T1") });
 t("J6 the same artifacts in a different order are the same digest (no false conflict)",
   o3.ok === true && o3.duplicate === true);
 
 // J7 a different payload for the same attempt is refused
-const o4 = C.commitResult(ctl, "T1", "att-1", "w2", { success: true, summary: "totally different", artifacts: [] }, j);
+const o4 = C.commitResult(ctl, "T1", "att-1", "w2", { success: true, summary: "totally different", artifacts: [] }, j, { task: mkTask("T1") });
 t("J7 a different result for the same attempt is refused as digest_conflict",
   o4.ok === false && o4.reason === "digest_conflict");
 
@@ -140,8 +146,8 @@ t("J16 no source file claims exactly-once execution (only result-commit exactly-
 const ctl4 = path.join(ROOT, "ctl4");
 fs.mkdirSync(ctl4, { recursive: true });
 const jA = new J.Journal(path.join(ctl4, "journal.ndjson"));
-const ra = C.commitResult(ctl4, "T7", "att-7", "w2", { success: true, summary: "same", artifacts: [] }, jA);
-const rb = C.commitResult(ctl4, "T7", "att-7", "w2", { success: true, summary: "same", artifacts: [] }, jA);
+const ra = C.commitResult(ctl4, "T7", "att-7", "w2", { success: true, summary: "same", artifacts: [] }, jA, { task: mkTask("T7") });
+const rb = C.commitResult(ctl4, "T7", "att-7", "w2", { success: true, summary: "same", artifacts: [] }, jA, { task: mkTask("T7") });
 t("J17 two sequential commits of the same result produce exactly one durable record",
   ra.ok && !ra.duplicate && rb.ok && rb.duplicate &&
   jA.readAll().filter((e) => e.type === "completed").length === 1);

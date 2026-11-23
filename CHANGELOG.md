@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.0-rc.4] — 2026-11-24
+
+الإصدار الكودي: **p0.4.1**. **405 PASS / 0 FAIL · 22 مجموعة · 0 SKIPPED** · `tsc --strict` exit 0.
+
+### أُصلح — نتيجة لم تكن مقبولة عبر البروتوكول (عطل حقيقي)
+`commitResult` في rc.3 كان يكتب ملف نتيجة **لا يجتاز `validateResult`** (تنقصه `run_id`,
+`team_id`, `parent_task_id`, `verification`). النتيجة: أي جامع — بما فيه قائد p0.3.7 — يرفض
+نتيجة منفّذ p0.4.0، وتبقى المهمة `running` ظاهريًا إلى الأبد.
+الإصلاح: تُبنى النتيجة عبر `P.makeResult(task)` من envelope المهمة المـclaimed، ويُرفض الـcommit
+بـ`missing_task_envelope` بدل كتابة نتيجة كل قارئ يرفضها.
+
+### أُضيف — بوابات توافق صارمة
+- `tests/fixtures/p037/` — نسخة p0.3.7 المرجعية **مضمّنة في المستودع** (من `17a749a`).
+  غيابها الآن **فشل** في بوابة التوافق، لا SKIP. لا تُعرض SKIPPED كأنها PASS.
+- `tests/crash-windows.mjs` (K1–K10) — نوافذ الانهيار الأربعة + فقدان `run_key` بعد restart +
+  replay + تعارض digest + أثر غير idempotent.
+- `tests/mixed-version.mjs` (MX1–MX16) — قائد p0.3.7 مع منفّذ p0.4.1 في اتجاهين.
+- `tests/mixed-version-mp.mjs` (MP1–MP9) — نفس العقد عبر **أربع عمليات OS منفصلة**
+  (dispatch / claim / commit / collect)، لا ذاكرة مشتركة.
+
 ## [0.1.0-rc.3] — 2026-11-23
 
 Sprint إغلاق حواجز Stable. النسخة الكودية: **p0.4.0**.

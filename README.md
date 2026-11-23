@@ -29,7 +29,7 @@ src/         كود الامتداد (TypeScript، يُحمَّل عبر jiti)
   worker-sync-v2.ts      مزامنة سياسة الموديل/التفكير + بوابة المهام
   poller.ts              poller واحد لكل جلسة (idempotent)
   roles.ts / protocol.ts / policy.ts / runtime-config.ts / security.ts
-tests/       370 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
+tests/       405 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
 schemas/     مخططات model-policy وmodel-sync
 docs/        التوثيق (المعمارية، البروتوكول، التشغيل)
 ```
@@ -42,7 +42,7 @@ npm run typecheck   # tsc --strict --noEmit
 npm test            # كل المجموعات Offline + تجميع العدّادات
 ```
 
-**370 اختبارًا PASS / 0 FAIL** · `tsc --strict` exit 0.
+**405 اختبارًا PASS / 0 FAIL** · `tsc --strict` exit 0.
 
 | المجموعة | العدد | يغطي |
 |---|---|---|
@@ -68,7 +68,7 @@ npm test            # كل المجموعات Offline + تجميع العدّا�
 
 ## الحالة
 
-- إصدار الكود: **p0.4.0** — 370 اختبارًا PASS، `tsc --strict` نظيف.
+- إصدار الكود: **p0.4.1** — 405 اختبارًا PASS، `tsc --strict` نظيف.
 - النشر الحي المُتحقَّق منه: **W1 · W3 · W4 = p0.3.6**، كلٌّ بـ`provider_readiness=ready` و`tasks_allowed=true` (W2 في الطريق).
 - **لم يُنجَز بعد**: E2E هرمي حقيقي · أول Task Root بين Lead → W1 → W2/W3/W4 → Review/Merge.
 - القيود التشغيلية: same-uid ⇒ الأمان advisory؛ atomic claim ≠ exactly-once؛ `interrupted` يحتاج تأكيدًا؛

@@ -22,7 +22,7 @@ import * as path from "node:path";
 import { authorize, readRole, type Role } from "./roles.ts";
 import * as P from "./protocol.ts";
 
-export const BRIDGE_VERSION = "p0.4.0";
+export const BRIDGE_VERSION = "p0.4.1";
 export const TEAM_SCHEMA = "swarm.team/v1";
 
 export interface TeamMember {

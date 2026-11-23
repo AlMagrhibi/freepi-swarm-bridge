@@ -14,6 +14,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Journal, resultDigest, completionKey } from "./journal.ts";
+import * as P from "./protocol.ts";
 
 export interface CompletionPayload {
   success: boolean;
@@ -61,19 +62,36 @@ export function commitResult(
   if (journal.hasCompletion(taskId, attemptId, digest)) return { ok: true, duplicate: true };
   if (journal.conflictingDigest(taskId, attemptId, digest)) return { ok: false, reason: "digest_conflict" };
 
+  // The committed file must be a PROTOCOL-VALID result, not a private shape: a p0.3.7 leader
+  // collecting from a p0.4.0 executor validates it with its own rules. So we derive the body from
+  // the claimed task envelope when the caller supplies one, and refuse to write an incomplete
+  // result otherwise (a result every reader rejects is worse than no result).
+  const task = extra.task as P.TaskEnvelope | undefined;
+  let base: any;
+  if (task) {
+    base = P.makeResult({
+      task,
+      worker_id: workerId,
+      role: (task.assigned_to?.role ?? "EXECUTOR") as any,
+      success: !!payload.success,
+      summary: String(payload.summary ?? ""),
+      artifacts: payload.artifacts ?? [],
+      checks: payload.checks ?? [],
+      verified: !!payload.success,
+    });
+  } else {
+    return { ok: false, reason: "missing_task_envelope" };
+  }
+
   const body = {
-    schema: "swarm.result/v2",
-    task_id: taskId,
+    ...base,
     attempt_id: attemptId,
-    worker_id: workerId,
-    success: !!payload.success,
-    summary: String(payload.summary ?? ""),
-    artifacts: payload.artifacts ?? [],
-    checks: payload.checks ?? [],
     digest,
     committed_at: new Date().toISOString(),
-    ...extra,
   };
+  const v = P.validateResult(body, task);
+  if (!v.ok) return { ok: false, reason: `invalid_result:${v.errors.join(",")}` };
+
   writeJsonAtomic(resultPath(ctlDir, taskId), body); // (1) atomic visibility
   journal.append({
     type: payload.success ? "completed" : "failed",
@@ -82,7 +100,7 @@ export function commitResult(
     worker_id: workerId,
     idempotency_key: completionKey(taskId, attemptId, digest),
     digest,
-    root_task_id: typeof extra.root_task_id === "string" ? extra.root_task_id : undefined,
+    root_task_id: task.root_task_id,
   }); // (2) durable transition
   return { ok: true, duplicate: false };
 }

@@ -18,6 +18,11 @@ fs.mkdirSync(ROOT, { recursive: true });
 const J = await import(pathToFileURL(path.join(SRC, "journal.ts")).href);
 const C = await import(pathToFileURL(path.join(SRC, "commit.ts")).href);
 const P = await import(pathToFileURL(path.join(SRC, "protocol.ts")).href);
+const mkTask = (id) => P.makeTask({
+  task_id: id, parent_task_id: null, root_task_id: `ROOT-${id}`, run_id: "run-f", team_id: "T01",
+  assigned_by: { worker_id: "w1", role: "TEAM_LEADER" }, assigned_to: { worker_id: "w2", role: "EXECUTOR" },
+  objective: "failure test", acceptance_criteria: ["x"], work_dir: "/tmp",
+});
 
 const results = [];
 const t = (n, p, note = "") => {
@@ -54,8 +59,8 @@ t("F4 a re-dispatch creates a new attempt id and supersedes the old one in the v
 
 // F5 duplicate dispatch does not duplicate the result commit
 const p1 = { success: true, summary: "recovered", artifacts: [] };
-const r1 = C.commitResult(ctl, "F1-T", "a2", "w2", p1, j1);
-const r2 = C.commitResult(ctl, "F1-T", "a2", "w2", p1, j1);
+const r1 = C.commitResult(ctl, "F1-T", "a2", "w2", p1, j1, { task: mkTask("F1-T") });
+const r2 = C.commitResult(ctl, "F1-T", "a2", "w2", p1, j1, { task: mkTask("F1-T") });
 t("F5 a duplicated dispatch cannot produce two result commits", r1.ok && !r1.duplicate && r2.duplicate === true);
 
 // F6 lost ACK: a completion exists but the parent never observed it -> a second collect still sees it
@@ -138,7 +143,7 @@ t("F13 reconcile leaves a genuinely unfinished task (no result) alone", !acts12.
 ctl = path.join(ROOT, "f14");
 fs.mkdirSync(ctl, { recursive: true });
 const j14 = new J.Journal(path.join(ctl, "journal.ndjson"));
-C.commitResult(ctl, "F14-T", "att", "w2", { success: true, summary: "s", artifacts: [] }, j14);
+C.commitResult(ctl, "F14-T", "att", "w2", { success: true, summary: "s", artifacts: [] }, j14, { task: mkTask("F14-T") });
 const probe = execFileSync(process.execPath, [
   path.join(HERE, "journal-probe.mjs"), ctl, "F14-T", "att", J.resultDigest({ success: true, summary: "s", artifacts: [] }),
 ], { encoding: "utf8" }).trim();

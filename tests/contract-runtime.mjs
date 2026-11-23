@@ -181,9 +181,9 @@ t("C10 every slash command renders its result through ctx.ui.notify (return valu
 })());
 t("C10b /model-sync and /swarm-status (p0.2.0 compatibility names) are both registered and responsive",
   !!rt.handlers.get("cmd:model-sync") && !!rt.handlers.get("cmd:swarm-status") &&
-  /bridge_version: p0\.4\.0/.test(rt.callCommand("model-sync") ?? "") &&
+  /bridge_version: p0.4.1/.test(rt.callCommand("model-sync") ?? "") &&
   /overall_sync_status: \w+/.test(rt.callCommand("model-sync") ?? "") &&
-  /bridge: swarm-team p0\.4\.0/.test(rt.callCommand("swarm-status") ?? ""));
+  /bridge: swarm-team p0.4.1/.test(rt.callCommand("swarm-status") ?? ""));
 
 // ---------------------------------------------------------------- C11: reload lifecycle (p0.3.6 contract)
 // FreePi fires session_shutdown for session replacement/internal reloads too — process-scoped
