@@ -29,7 +29,7 @@ src/         كود الامتداد (TypeScript، يُحمَّل عبر jiti)
   worker-sync-v2.ts      مزامنة سياسة الموديل/التفكير + بوابة المهام
   poller.ts              poller واحد لكل جلسة (idempotent)
   roles.ts / protocol.ts / policy.ts / runtime-config.ts / security.ts
-tests/       286 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
+tests/       297 اختبار Offline (strict runtime doubles — أي وصول لـAPI غير موجود يرمي)
 schemas/     مخططات model-policy وmodel-sync
 docs/        التوثيق (المعمارية، البروتوكول، التشغيل)
 ```
@@ -42,7 +42,7 @@ npm run typecheck   # tsc --strict --noEmit
 npm test            # كل المجموعات Offline + تجميع العدّادات
 ```
 
-**286 اختبارًا PASS / 0 FAIL** · `tsc --strict` exit 0.
+**297 اختبارًا PASS / 0 FAIL** · `tsc --strict` exit 0.
 
 | المجموعة | العدد | يغطي |
 |---|---|---|

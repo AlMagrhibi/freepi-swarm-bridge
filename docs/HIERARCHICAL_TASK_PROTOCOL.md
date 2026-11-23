@@ -2,6 +2,24 @@
 
 Files: `src/protocol.ts` · tests: `tests/offline.mjs` P1–P33, `tests/test-v030.mjs` C1–G4.
 
+
+## Completion protocol (p0.3.7) — agents cannot run slash commands
+
+A live E2E proved that an agent's own `/task-done` text is never executed: executors finished the
+work and the task stayed `running` forever. Completion is a **file** the agent writes:
+
+```json
+// <work_dir>/.swarm-done.json
+{ "status": "success", "summary": "what was done", "artifacts": ["path/a.py", "path/b.py"] }
+```
+
+- The poller checks the marker on every tick, **before** its own busy gate.
+- Malformed JSON or an unknown `status` is ignored (retried next tick; the timer never dies).
+- A valid marker calls `bridge.complete(...)` with `checks: ["done-marker"]`, records lineage
+  (`task_id`, `root_task_id`), emits an `auto_complete` poller event, and deletes the marker.
+- `/task-done` still exists for a human operator at the keyboard; it is no longer what the
+  brief asks for.
+
 ## Lineage
 
 ```

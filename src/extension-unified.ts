@@ -25,7 +25,9 @@ import { readAnyPolicy, type AnyPolicy } from "./policy.ts";
 import { syncPolicy, type SyncAck, type SyncState, type WorkerSyncCtx, type WorkerModelView } from "./worker-sync-v2.ts";
 import type { ThinkingLevel } from "./policy.ts";
 
-export const UNIFIED_VERSION = "p0.3.6";
+export const UNIFIED_VERSION = "p0.3.7";
+/** Completion marker the agent writes into its work_dir (agents cannot run slash commands). */
+export const DONE_FILE = ".swarm-done.json";
 
 export interface RuntimeDeps {
   pi: any;
@@ -100,7 +102,7 @@ export function activate(deps: RuntimeDeps): Activation {
   let me: { worker_id: string; ctl_dir: string; role: string } | undefined;
   let poller: InboxPoller | undefined;
   let syncTimer: ReturnType<typeof setInterval> | undefined;
-  let currentTask: { task_id: string; started_at: number } | undefined;
+  let currentTask: { task_id: string; started_at: number; work_dir?: string } | undefined;
   let lastAck: SyncAck | undefined;
   const pollerEvents: { type: string; at: number; detail?: string }[] = [];
   let lastAckSig = "";
@@ -412,7 +414,9 @@ export function activate(deps: RuntimeDeps): Activation {
       `ctl_dir: ${me?.ctl_dir ?? "unknown"}`,
       `idle: ${lastCtx ? String(!currentTask && (lastCtx.isIdle?.() ?? true)) : "no ctx"}`,
       `active_task: ${currentTask?.task_id ?? "none"}`,
-      `poller: ${poller ? (poller.hadActive ? "running" : "stopped") : "not started"}`,
+      `poller: ${poller ? (poller.state.running ? "running" : "stopped") : "not started"}`,
+      `poller_task: ${poller ? (poller.hadActive ? "claimed" : "none") : "not started"}`,
+      `poller_events: ${pollerEvents.length}`,
       syncSummary(),
     ].join("\n");
   });
@@ -425,13 +429,15 @@ export function activate(deps: RuntimeDeps): Activation {
     if (lastAck && !lastAck.tasks_allowed) return { reason: `sync_blocked:${lastAck.overall_sync_status}` };
     const rr = bridge.claimNext();
     if (!rr.claimed) return { reason: rr.rejected?.join(",") ?? "idle" };
-    currentTask = { task_id: rr.claimed.task_id, started_at: now() };
+    currentTask = { task_id: rr.claimed.task_id, started_at: now(), work_dir: rr.claimed.work_dir };
     const brief = [
       `[swarm task ${rr.claimed.task_id}] root=${rr.claimed.root_task_id} from=${rr.claimed.assigned_by.worker_id}`,
       `objective: ${rr.claimed.objective}`,
       `acceptance: ${rr.claimed.acceptance_criteria.join("; ")}`,
       `work_dir: ${rr.claimed.work_dir}`,
-      `when finished reply with: /task-done success|<summary>|<artifacts,comma,separated>`,
+      `when finished WRITE THIS FILE (agents cannot execute slash commands):`,
+      `${rr.claimed.work_dir}/${DONE_FILE} = {"status":"success"|"failure","summary":"...","artifacts":["path",...]}`,
+      `the runner picks the marker up within one poll interval and records the result; no reply needed.`,
     ].join("\n");
     try {
       if (deps.writeBrief) deps.writeBrief(brief);
@@ -445,6 +451,37 @@ export function activate(deps: RuntimeDeps): Activation {
   const settled = () => {
     if (currentTask) return { reason: `unreported:${currentTask.task_id}` };
     return {};
+  };
+
+  // ---- completion marker: agents cannot execute slash commands, so the runner watches a file ----
+  const autoComplete = () => {
+    if (!bridge || !currentTask) return;
+    const dir = currentTask.work_dir;
+    if (!dir) return;
+    let raw: string;
+    try {
+      raw = fs.readFileSync(path.join(dir, DONE_FILE), "utf8");
+    } catch {
+      return; // no marker yet
+    }
+    let parsed: any;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return; // half-written or malformed marker: retry on the next tick
+    }
+    const status = String(parsed?.status ?? "").toLowerCase();
+    if (status !== "success" && status !== "failure") return;
+    const success = status === "success";
+    const summary = String(parsed?.summary ?? "").trim() || (success ? "done" : "failed");
+    const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts.map((x: any) => String(x)) : [];
+    const rr = bridge.complete(currentTask.task_id, { success, summary, artifacts, checks: ["done-marker"] });
+    if (!rr?.ok) return;
+    const id = currentTask.task_id;
+    currentTask = undefined;
+    poller?.release();
+    pollerEvents.push({ type: "auto_complete", at: now(), detail: `${id}:${status}` });
+    try { fs.unlinkSync(path.join(dir, DONE_FILE)); } catch { /* marker cleanup is best effort */ }
   };
 
   // ---- lifecycle: poller + sync timer with error backoff, single instance, deterministic teardown ----
@@ -481,6 +518,7 @@ export function activate(deps: RuntimeDeps): Activation {
         intervalMs: config.poll_ms,
         isIdle: () => !currentTask && (lastCtx?.isIdle?.() ?? true),
         tick,
+        autoComplete,
         onEvent: (e) => pollerEvents.push(e),
       });
     }

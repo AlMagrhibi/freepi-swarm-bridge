@@ -16,6 +16,11 @@ export interface PollerDeps {
   isIdle: () => boolean;
   /** Claims and briefs one task; returns the claimed id or a reason. Must be idempotent-safe. */
   tick: () => { claimed?: string; reason?: string };
+  /**
+   * Optional pre-tick hook: lets the host finish an in-flight task whose completion marker was
+   * written by the agent (agents cannot execute slash commands). Must be side-effect safe when idle.
+   */
+  autoComplete?: () => void;
   onEvent?: (e: PollerEvent) => void;
 }
 
@@ -80,6 +85,10 @@ export class InboxPoller {
   /** One poll cycle, also usable synchronously in tests. */
   runOnce(): { claimed?: string; reason?: string } {
     if (!this.timer) return { reason: "not_running" };
+    // Completion markers are honoured even while the poller considers itself busy.
+    if (this.deps.autoComplete) {
+      try { this.deps.autoComplete(); } catch { /* marker errors must never kill the timer */ }
+    }
     if (this.busy) {
       this.emit("busy_skip", this.activeTask);
       return { reason: "busy" };
