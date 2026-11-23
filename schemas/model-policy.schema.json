@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "swarm.model-policy/v1",
+  "title": "Swarm Model Policy",
+  "description": "Written only by the Lead Model Observer. Workers read it and inherit the model identity.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "policy_version", "provider", "model_id", "model_key", "updated_at", "lead_session_id"],
+  "properties": {
+    "schema": { "const": "swarm.model-policy/v1" },
+    "policy_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic counter. Workers must ignore any version lower than the one already applied."
+    },
+    "provider": { "type": "string", "minLength": 1 },
+    "model_id": { "type": "string", "minLength": 1 },
+    "model_key": {
+      "type": "string",
+      "pattern": "^[^/]+/[^/]+$",
+      "description": "Exact identity provider/modelId. Authoritative field; provider+model_id must match it."
+    },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "lead_session_id": { "type": "string", "minLength": 1 },
+    "lead_pid": { "type": "integer", "minimum": 1 },
+    "thinking": {
+      "type": "object",
+      "description": "Reserved for thinking-level inheritance. Not honored in P0-08.",
+      "properties": { "inherited": { "const": false } },
+      "additionalProperties": true
+    },
+    "selector": {
+      "type": "object",
+      "properties": {
+        "by": { "type": "string" },
+        "source": { "enum": ["set", "cycle", "restore", "session_start", "unknown"] },
+        "previous_model_key": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}

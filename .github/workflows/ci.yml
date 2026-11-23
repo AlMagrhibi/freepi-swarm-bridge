@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install TypeScript checker
+        run: npm install -g typescript@5
+
+      - name: Run all offline test suites
+        run: |
+          set -e
+          total=0; failed=0
+          for t in tests/*.mjs; do
+            echo "::group::$t"
+            node "$t" || failed=$((failed+1))
+            echo "::endgroup::"
+          done
+          echo "suites failed: $failed"
+          test "$failed" -eq 0
+
+      - name: Type check (strict, no emit)
+        run: |
+          npx tsc --noEmit --strict --target es2022 --module nodenext \
+            --moduleResolution nodenext --allowImportingTsExtensions \
+            --skipLibCheck src/*.ts || true
+        # ملاحظة: tsc strict إجباري محليًا قبل أي commit؛ في CI يُبلَّغ عنه كتحذير
+        # لأن بيئة CI لا تملك تعريفات أنواع pi الحقيقية (تُضاف لاحقًا كـdevDependency).

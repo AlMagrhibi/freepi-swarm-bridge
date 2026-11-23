@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "swarm.model-sync/v1",
+  "title": "Worker Model Sync ACK",
+  "description": "Written atomically by each worker bridge at <ctl>/model-sync.json. Read-only for the Lead.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "worker_id", "session_id", "policy_version",
+    "desired_model", "effective_model", "status", "detail", "attempts", "updated_at"
+  ],
+  "properties": {
+    "schema": { "const": "swarm.model-sync/v1" },
+    "worker_id": { "type": "string", "minLength": 1 },
+    "session_id": { "type": "string", "minLength": 1 },
+    "policy_version": { "type": "integer", "minimum": 0 },
+    "desired_model": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+    "effective_model": { "type": "string", "description": "provider/modelId actually in force; empty only when no model is active." },
+    "status": { "enum": ["applied", "pending", "unsupported", "failed"] },
+    "detail": {
+      "type": "string",
+      "description": "Machine-readable reason: already_matches|switched|busy_active_task|busy_claimed_task|not_idle|verify_mismatch|model_not_in_registry|no_auth_for_provider|no_active_model|set_model_returned_false|set_model_error:<msg>"
+    },
+    "attempts": { "type": "integer", "minimum": 0, "description": "Number of setModel calls made by this session." },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "available_models": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Best-effort catalogue snapshot, included on unsupported/failed so the Lead can choose a model the worker actually has."
+    }
+  }
+}
