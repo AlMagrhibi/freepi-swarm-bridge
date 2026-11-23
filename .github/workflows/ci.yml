@@ -56,8 +56,16 @@ jobs:
 
       - name: Scan tracked files and history
         run: |
-          set -e
+          set -euo pipefail
           PAT='gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-          if git grep -nIE "$PAT" -- . ; then echo "::error::secret pattern in tracked files"; exit 1; fi
-          if git log -p --all | grep -nIE "$PAT" | head -5; then echo "::error::secret pattern in history"; exit 1; fi
+          if git grep -nIE "$PAT" -- . ; then
+            echo "::error::secret pattern in tracked files"; exit 1
+          fi
+          # NOTE: no pipe inside the conditional — a trailing `head` would always
+          # exit 0 and turn this gate into a false failure (observed in run 45168991695).
+          hits="$(git log -p --all | grep -nIE "$PAT" || true)"
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | head -5
+            echo "::error::secret pattern in history"; exit 1
+          fi
           echo "no secret patterns found"
