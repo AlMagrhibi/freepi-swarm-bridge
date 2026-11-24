@@ -7,14 +7,15 @@
  * runs in its own node process, so nothing is shared except the files on disk — exactly like the
  * real deployment.
  *
- * Shape under test: leader = p0.3.7 (fixture), executor = p0.4.1 (src).
+ * Shape under test: leader = p0.3.7 (fixture), executor = p0.4.2 (src).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execFileSync } from "node:child_process";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
-const ROOT = path.join(HERE, "..", "tmp-mp");
+const ROOT = runRoot(HERE, "tmp-mp");
 fs.rmSync(ROOT, { recursive: true, force: true });
 for (const d of ["w1/ctl", "w1/work", "w2/ctl", "w2/work"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
 
@@ -45,9 +46,9 @@ const run = (mode) => {
 const d = run("delegate");
 t("MP1 a separate p0.3.7 process dispatches the task", d.ok === true, JSON.stringify(d).slice(0, 90));
 
-// MP2 — the executor process (p0.4.1) claims it
+// MP2 — the executor process (p0.4.2) claims it
 const c = run("claim");
-t("MP2 a separate p0.4.1 process claims a task written by the old process", c.ok === true && c.task_id === "MX-MP-1", JSON.stringify(c).slice(0, 110));
+t("MP2 a separate p0.4.2 process claims a task written by the old process", c.ok === true && c.task_id === "MX-MP-1", JSON.stringify(c).slice(0, 110));
 
 // MP3 — the binding was issued inside the new process only (no shared memory with the leader)
 t("MP3 the attempt id and run_key are produced by the new process alone",
@@ -55,7 +56,7 @@ t("MP3 the attempt id and run_key are produced by the new process alone",
 
 // MP4 — a third process accepts the bound marker and commits exactly once
 const f = run("finish");
-t("MP4 a third p0.4.1 process accepts the bound marker and commits a single result",
+t("MP4 a third p0.4.2 process accepts the bound marker and commits a single result",
   f.ok === true && f.second_is_duplicate === true, JSON.stringify(f));
 
 // MP5 — the leader process (p0.3.7) collects what the newer process wrote

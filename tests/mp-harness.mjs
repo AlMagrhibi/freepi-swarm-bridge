@@ -12,10 +12,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { runRoot, SCOPE } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-mp");
+const ROOT = runRoot(HERE, "tmp-mp");
 fs.rmSync(ROOT, { recursive: true, force: true });
 // kill leftover worker-children from crashed previous runs — they would write into the fresh tree.
 // Precise /proc scan (argv[1] ends with tests/worker-child.mjs) so pattern text in a parent's
@@ -28,7 +29,13 @@ const killLeftoverChildren = () => {
       let cl;
       try { cl = fs.readFileSync(`/proc/${d}/cmdline`, "utf8"); } catch { continue; }
       const argv = cl.split("\0").filter(Boolean);
-      if (argv.length >= 2 && path.basename(argv[0]) === "node" && argv[1].endsWith("tests/worker-child.mjs")) {
+      if (!(argv.length >= 2 && path.basename(argv[0]) === "node" && argv[1].endsWith("tests/worker-child.mjs"))) continue;
+      // Only children of THIS run: a concurrent run owns its own children, and killing those
+      // is exactly the cross-run interference that made R6 look like a product bug.
+      let env = "";
+      try { env = fs.readFileSync(`/proc/${d}/environ`, "utf8"); } catch { continue; }
+      if (!env.split("\0").includes(`SWARM_TEST_SCOPE=${SCOPE}`)) continue;
+      {
         try { process.kill(Number(d), "SIGKILL"); n++; } catch { /* gone */ }
       }
     }
@@ -95,7 +102,7 @@ const writePolicy = (ver, modelKey, thinking) => {
 writePolicy(1, "free-pi/deepseek-v4.1-flash", "high");
 
 // spawn with a MINIMAL env — proves no env vars are needed
-const childEnv = { PATH: process.env.PATH, HOME: ROOT };
+const childEnv = { PATH: process.env.PATH, HOME: ROOT, SWARM_TEST_SCOPE: SCOPE };
 const children = new Map();
 const spawnWorker = (w) => {
   const c = spawn(process.execPath, [path.join(HERE, "worker-child.mjs"), configPath, work(w), flags(w)], {
@@ -232,7 +239,9 @@ t("M15 SIGKILL mid-task leaves the state running and no auto-retry happens", awa
   fs.writeFileSync(path.join(flags("w4"), "noauto"), "1"); // claim but never complete
   const kd = dispatch("T-KILL", "w4", "crash me", [], 400, 2); // short deadline + retry budget so recovery yields interrupted, not timeout
   if (!kd.ok) console.log("   M15 dispatch refused:", kd.reason);
-  const claimed = await waitPred(() => jread(path.join(ctl("w4"), "state", "T-KILL.json")), 6000);
+  // 20s, not 6s: boot under a fully parallel suite run is slower, and a fixed short window made this
+  // fail for timing reasons while the product behaved correctly.
+  const claimed = await waitPred(() => jread(path.join(ctl("w4"), "state", "T-KILL.json")), 20000);
   if (!claimed) {
     console.log("   M15 DBG w4 ack=", JSON.stringify(jread(path.join(ctl("w4"), "model-sync.json"))));
     console.log("   M15 DBG w4 hb=", JSON.stringify(jread(path.join(flags("w4"), "heartbeat.json"))));

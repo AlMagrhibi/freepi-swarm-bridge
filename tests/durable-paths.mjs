@@ -12,13 +12,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
 const R = await import(pathToFileURL(path.join(SRC, "runtime-config.ts")).href);
 const J = await import(pathToFileURL(path.join(SRC, "journal.ts")).href);
 
-const ROOT = path.join(HERE, "..", "tmp-paths");
+const ROOT = runRoot(HERE, "tmp-paths");
 fs.rmSync(ROOT, { recursive: true, force: true });
 
 const results = [];

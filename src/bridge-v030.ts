@@ -22,7 +22,7 @@ import * as path from "node:path";
 import { authorize, readRole, type Role } from "./roles.ts";
 import * as P from "./protocol.ts";
 
-export const BRIDGE_VERSION = "p0.4.1";
+export const BRIDGE_VERSION = "p0.4.2";
 export const TEAM_SCHEMA = "swarm.team/v1";
 
 export interface TeamMember {
@@ -227,6 +227,16 @@ export class SwarmBridge {
       intent: "delegate",
       written_at: iso(this.now()),
     });
+    // O_EXCL alone only protects the window while the file still sits in the inbox. Once a worker
+    // claims it (rename inbox→state), a second dispatch of the same id would succeed and create a
+    // duplicate task — observed as a real, load-dependent failure in mp-harness M4. So a task id that
+    // is already known by registry, state or result is refused before delivery, and re-checked after
+    // delivery in case a claimant moved the file while we were writing.
+    const alreadyKnown = () =>
+      registry.some((k) => k.task_id === task.task_id) ||
+      fs.existsSync(path.join(ex.ctl!, "state", `${task.task_id}.json`)) ||
+      fs.existsSync(path.join(ex.ctl!, "result", `${task.task_id}.json`));
+    if (alreadyKnown()) return { ok: false, reason: "duplicate_task_id", task };
     const inboxTarget = path.join(ex.ctl!, "inbox", `${task.task_id}.json`);
     fs.mkdirSync(path.dirname(inboxTarget), { recursive: true, mode: 0o700 });
     let fd: number;
@@ -242,6 +252,11 @@ export class SwarmBridge {
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
+    }
+    if (alreadyKnown() && !registry.some((k) => k.task_id === task.task_id)) {
+      // The envelope we just wrote is the duplicate: a claimant had already moved the first copy.
+      try { fs.unlinkSync(inboxTarget); } catch { /* claimant owns it now */ }
+      return { ok: false, reason: "duplicate_task_id", task };
     }
     registry.push({ ...task, status: "dispatched", dispatched_at: iso(this.now()) });
     writeJsonAtomic(registryFile, { schema: "swarm.children/v1", root_task_id: input.root_task_id, children: registry });

@@ -34,7 +34,7 @@ import { readAnyPolicy, type AnyPolicy } from "./policy.ts";
 import { syncPolicy, type SyncAck, type SyncState, type WorkerSyncCtx, type WorkerModelView } from "./worker-sync-v2.ts";
 import type { ThinkingLevel } from "./policy.ts";
 
-export const UNIFIED_VERSION = "p0.4.1";
+export const UNIFIED_VERSION = "p0.4.2";
 /** Completion marker the agent writes into its work_dir (agents cannot run slash commands). */
 export const DONE_FILE = MARKER_FILE;
 

@@ -7,10 +7,11 @@ import * as fs from "node:fs";
 import { makeStrictRuntime } from "./runtime-doubles.mjs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-run6");
+const ROOT = runRoot(HERE, "tmp-run6");
 fs.rmSync(ROOT, { recursive: true, force: true });
 fs.mkdirSync(ROOT, { recursive: true });
 

@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.1.0-rc.5] — 2026-11-24
+
+Final stability & security gates. The runtime surface is unchanged from p0.4.1 except one guard order;
+everything else is test-harness, operator tooling and documentation.
+
+### Fixed
+- **Test isolation (R6).** Suites used fixed scratch directories inside the repo, so two concurrent
+  runs deleted each other's state. Reproduced (same suite twice in parallel → `K4` failed in both),
+  fixed with `tests/run-scope.mjs` (per-process tree at `.test-tmp/<pid>-<start>/<suite>`), then
+  verified with three parallel full runs and five sequential full runs at 0 failures.
+- **Cross-run process killing.** `mp-harness.mjs` SIGKILLed every leftover `worker-child` in `/proc`,
+  including children of a concurrent run. Children now carry `SWARM_TEST_SCOPE` and only this run's
+  are killed.
+- **`commitResult` guard order.** A call without a task envelope returned `duplicate` when a matching
+  result already existed, hiding a broken caller. The envelope check now runs first and always
+  returns `missing_task_envelope`.
+- **`backup` assumed exactly four workers** (`w1..w4/ctl` hard-coded) and produced a partial archive on
+  any other team size. It now globs the workers that exist and fails loudly if `tar` fails.
+
+### Added
+- `tests/execution-guarantees.mjs` (G1–G9): no automatic retry, no retry of a completed task, retry
+  stops at `max_attempts`, one completion record and one result file under replay, and no source or
+  doc claiming "exactly-once execution".
+- `tests/rebuild.mjs` (RB1–RB13): rebuild a team root from config, run a task, back it up, restore into
+  a *different* path, re-point and verify, plus no `/tmp` in durable state and no symlinked scripts.
+- `docs/ISOLATION_R1.md` — measured same-uid reality, cross-uid probe evidence, target topology,
+  reversible migration and rollback.
+- `docs/TEST_ISOLATION.md` — why runs are scoped and how to reproduce an isolation failure.
+
+### Measured
+- `451 PASS / 0 FAIL` across 26 suites, `tsc --strict` clean.
+- Three concurrent full runs: `451/0` each. Five sequential full runs: `451/0` each.
+- Cross-uid probe on the live tree: 5/5 denied for uid 65534, 5/5 allowed for uid 1000.
+
+### Not changed
+- Model policy, provider, credentials, live sessions. The live team stays on p0.4.1 until an operator
+  republishes the bundle and reloads the sessions.
+
 ## [0.1.0-rc.4] — 2026-11-24
 
 الإصدار الكودي: **p0.4.1**. **405 PASS / 0 FAIL · 22 مجموعة · 0 SKIPPED** · `tsc --strict` exit 0.

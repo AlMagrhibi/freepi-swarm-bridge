@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 const dir = "tests";
 // worker-child.mjs is a subprocess helper driven by mp-harness.mjs, not a standalone suite.
-const HELPERS = new Set(["worker-child.mjs", "runtime-doubles.mjs", "journal-probe.mjs", "mixed-version-child.mjs"]);
+const HELPERS = new Set(["worker-child.mjs", "runtime-doubles.mjs", "journal-probe.mjs", "mixed-version-child.mjs", "run-scope.mjs"]);
 const suites = readdirSync(dir).filter((f) => f.endsWith(".mjs") && !HELPERS.has(f)).sort();
 let failed = 0, totalPass = 0, totalFail = 0;
 

@@ -7,10 +7,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-run3");
+const ROOT = runRoot(HERE, "tmp-run3");
 fs.rmSync(ROOT, { recursive: true, force: true });
 fs.mkdirSync(ROOT, { recursive: true });
 
@@ -57,7 +58,7 @@ const clock = Date.UTC(2026, 10, 22, 23, 0, 0);
 const pi1 = fakePi();
 const a1 = activate({ pi: pi1, env: envFor("w1", "sess-w1"), now: () => clock });
 const loaded1 = JSON.parse(fs.readFileSync(path.join(ctl("w1"), "bridge-loaded.json"), "utf8"));
-t("L1 wrapper publishes identity to bridge-loaded.json", loaded1.ok === true && loaded1.role === "TEAM_LEADER" && loaded1.bridge_version === "p0.4.1");
+t("L1 wrapper publishes identity to bridge-loaded.json", loaded1.ok === true && loaded1.role === "TEAM_LEADER" && loaded1.bridge_version === "p0.4.2");
 t("L2 leader registers all five commands", ["team-status", "delegate", "team-collect", "team-retry", "task-done"].every((c) => a1.commands.includes(c)));
 t("L3 /team-status shows the hierarchy", /\bw1\b.*TEAM_LEADER/.test(pi1.handlers.get("cmd:team-status").handler("")));
 

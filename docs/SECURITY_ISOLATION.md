@@ -64,3 +64,22 @@ Deliberately **not** applied to the live environment; it changes ownership and r
 
 Cost: one-shot migration of four directories, a sudoers rule or systemd unit per worker, and a
 re-test of the E2E path. Benefit: real isolation between workers, turning R1 into a solved problem.
+
+---
+
+## Same-UID reality (see ISOLATION_R1.md)
+
+Mode bits do not separate two processes of the same uid. Measured on the live tree: uid 1000 may read and
+write every worker's `ctl/`; uid 65534 is denied on all five probes (config read, ctl list, journal read,
+inbox write, work list). Path containment in the bridge is a correctness guard, not a security boundary.
+Until workers run under distinct uids, treat every session as holding full trust over the team root and
+treat the shared `~/.free-pi` as a shared credential store.
+
+## Execution guarantees, named honestly
+
+* Result commit: exactly-once per `(task_id, attempt_id, digest)` — replay is a no-op duplicate, a
+  different digest for the same attempt is refused.
+* Execution: **at-least-once**. A retried or crashed attempt can run its side effects twice.
+* Therefore nothing is re-dispatched automatically: the poller has no retry path, and `/team-retry`
+  refuses a task that already produced a result or exhausted `max_attempts`. A task that cannot tolerate
+  a repeated side effect must be made idempotent by its owner.

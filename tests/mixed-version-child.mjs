@@ -5,8 +5,8 @@
  *
  * usage: mixed-version-child.mjs <mode> <root> [args...]
  *   delegate <root>  — p0.3.7 leader dispatches MX-MP-1 to w2
- *   claim    <root>  — p0.4.1 executor claims it, writes the attempt binding to binding.json
- *   finish   <root>  — p0.4.1 executor reads binding.json, accepts the marker, commits once
+ *   claim    <root>  — p0.4.2 executor claims it, writes the attempt binding to binding.json
+ *   finish   <root>  — p0.4.2 executor reads binding.json, accepts the marker, commits once
  *   collect  <root>  — p0.3.7 leader collects the root
  * Each mode prints a single JSON line on stdout.
  */

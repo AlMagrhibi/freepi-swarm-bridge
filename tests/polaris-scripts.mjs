@@ -10,10 +10,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execFileSync } from "node:child_process";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SCRIPTS = path.join(HERE, "..", "tools", "polaris");
-const ROOT = path.join(HERE, "..", "tmp-scripts");
+const ROOT = runRoot(HERE, "tmp-scripts");
 
 const results = [];
 const t = (n, p, note = "") => {
@@ -76,7 +77,7 @@ try {
 t("PS7 verify on an empty root exits non-zero with POLARIS_VERIFY: FAIL", verifyFailed);
 
 // PS8 — backup never overwrites: two runs produce two distinct directories
-const P2 = path.join(HERE, "..", "tmp-scripts-backup");
+const P2 = runRoot(HERE, "tmp-scripts-backup");
 fs.rmSync(P2, { recursive: true, force: true });
 for (const w of ["w1", "w2", "w3", "w4"]) fs.mkdirSync(path.join(P2, w, "ctl"), { recursive: true });
 fs.mkdirSync(path.join(P2, "config"), { recursive: true });

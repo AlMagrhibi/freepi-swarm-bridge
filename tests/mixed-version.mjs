@@ -12,10 +12,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
-const NEW = path.join(HERE, "..", "src");                       // p0.4.1
-const ROOT = path.join(HERE, "..", "tmp-mixed");
+const NEW = path.join(HERE, "..", "src");                       // p0.4.2
+const ROOT = runRoot(HERE, "tmp-mixed");
 fs.rmSync(ROOT, { recursive: true, force: true });
 
 const results = [];

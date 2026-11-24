@@ -9,10 +9,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-crash");
+const ROOT = runRoot(HERE, "tmp-crash");
 fs.rmSync(ROOT, { recursive: true, force: true });
 
 const J = await import(pathToFileURL(path.join(SRC, "journal.ts")).href);

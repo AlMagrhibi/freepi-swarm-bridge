@@ -59,14 +59,16 @@ export function commitResult(
   extra: Record<string, unknown> = {},
 ): CommitOutcome {
   const digest = resultDigest(payload);
-  if (journal.hasCompletion(taskId, attemptId, digest)) return { ok: true, duplicate: true };
-  if (journal.conflictingDigest(taskId, attemptId, digest)) return { ok: false, reason: "digest_conflict" };
-
   // The committed file must be a PROTOCOL-VALID result, not a private shape: a p0.3.7 leader
   // collecting from a p0.4.0 executor validates it with its own rules. So we derive the body from
   // the claimed task envelope when the caller supplies one, and refuse to write an incomplete
-  // result otherwise (a result every reader rejects is worse than no result).
+  // result otherwise (a result every reader rejects is worse than no result). This check runs
+  // before the duplicate short-circuit: a caller with no envelope is broken even when a matching
+  // result happens to exist, and answering `duplicate` would hide that.
   const task = extra.task as P.TaskEnvelope | undefined;
+  if (!task) return { ok: false, reason: "missing_task_envelope" };
+  if (journal.hasCompletion(taskId, attemptId, digest)) return { ok: true, duplicate: true };
+  if (journal.conflictingDigest(taskId, attemptId, digest)) return { ok: false, reason: "digest_conflict" };
   let base: any;
   if (task) {
     base = P.makeResult({
@@ -79,8 +81,6 @@ export function commitResult(
       checks: payload.checks ?? [],
       verified: !!payload.success,
     });
-  } else {
-    return { ok: false, reason: "missing_task_envelope" };
   }
 
   const body = {

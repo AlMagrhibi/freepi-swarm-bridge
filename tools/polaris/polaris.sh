@@ -132,7 +132,14 @@ cmd_backup() {
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   dir="$P/backups/$stamp"
   mkdir -p "$dir"
-  tar -czf "$dir/state-$stamp.tar.gz" -C "$P" config w1/ctl w2/ctl w3/ctl w4/ctl
+  # Worker count is a property of the team, not of this script: globbing keeps a 3- or 6-member
+  # team restorable instead of silently producing a partial archive.
+  local dirs=()
+  for d in "$P"/w*/ctl; do [ -d "$d" ] && dirs+=("${d#"$P"/}"); done
+  [ ${#dirs[@]} -gt 0 ] || { say "backup: no worker ctl dirs under $P"; return 1; }
+  if ! tar -czf "$dir/state-$stamp.tar.gz" -C "$P" config "${dirs[@]}"; then
+    say "backup: archive failed"; return 1
+  fi
   (cd "$dir" && sha256sum "state-$stamp.tar.gz" > SHA256SUMS)
   cp "$P/config/team.json" "$dir/team.json"
   say "backup: $dir ($(du -sh "$dir" | cut -f1))"

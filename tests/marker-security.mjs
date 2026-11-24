@@ -9,10 +9,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-marker");
+const ROOT = runRoot(HERE, "tmp-marker");
 fs.rmSync(ROOT, { recursive: true, force: true });
 
 const M = await import(pathToFileURL(path.join(SRC, "marker.ts")).href);

@@ -8,10 +8,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runRoot } from "./run-scope.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, "..", "src");
-const ROOT = path.join(HERE, "..", "tmp-telemetry");
+const ROOT = runRoot(HERE, "tmp-telemetry");
 fs.rmSync(ROOT, { recursive: true, force: true });
 fs.mkdirSync(ROOT, { recursive: true });
 
@@ -86,7 +87,7 @@ t("P4 every dashboard field is present",
   JSON.stringify(Object.keys(b)));
 
 t("P5 telemetry names the worker and its bridge version",
-  b.worker_id === "w2" && b.bridge_version === "p0.4.1", `${b.worker_id}/${b.bridge_version}`);
+  b.worker_id === "w2" && b.bridge_version === "p0.4.2", `${b.worker_id}/${b.bridge_version}`);
 
 // ticks keep growing while idle
 const before = read().poller_tick_count;
