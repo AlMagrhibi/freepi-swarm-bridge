@@ -1,0 +1,16 @@
+[Unit]
+Description=POLARIS team-of-four (FreePi, p0.4.1)
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=POLARIS_ROOT=/home/km/polaris
+# start only: it never touches a session that is already alive
+ExecStart=/home/km/polaris/scripts/polaris start
+ExecStop=/home/km/polaris/scripts/polaris stop
+TimeoutStartSec=300
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

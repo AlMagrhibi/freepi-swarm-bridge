@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# thin wrapper: $1 is fixed so an operator cannot forget which subcommand they meant
+exec "${POLARIS_HOME:-/home/km/polaris}/scripts/polaris" stop "$@"
